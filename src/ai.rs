@@ -59,27 +59,38 @@ fn prompt(context: &str) -> String {
     )
 }
 
-/// Analisis RCA on-demand ke Ollama / server kompatibel (endpoint /api/chat).
+/// Analisis RCA on-demand. `mode`: "lokal" (Ollama `/api/chat`) atau "eksternal"
+/// (API OpenAI-compatible `{base}/chat/completions`, autentikasi Bearer).
 pub async fn analyze(
     client: &reqwest::Client,
+    mode: &str,
     base_url: &str,
     model: &str,
+    api_key: Option<&str>,
     context: &str,
 ) -> Result<Rca, String> {
-    let url = format!("{}/api/chat", base_url.trim_end_matches('/'));
-    let body = serde_json::json!({
-        "model": model,
-        "stream": false,
-        "format": "json",
-        "messages": [{"role": "user", "content": prompt(context)}]
-    });
-    let resp = client
-        .post(&url)
-        .json(&body)
+    let base = base_url.trim_end_matches('/');
+    let msg = serde_json::json!({"role": "user", "content": prompt(context)});
+    let (url, body) = if mode == "eksternal" {
+        (
+            format!("{base}/chat/completions"),
+            serde_json::json!({"model": model, "messages": [msg]}),
+        )
+    } else {
+        (
+            format!("{base}/api/chat"),
+            serde_json::json!({"model": model, "stream": false, "format": "json", "messages": [msg]}),
+        )
+    };
+    let mut req = client.post(&url).json(&body);
+    if let Some(k) = api_key.filter(|k| !k.is_empty()) {
+        req = req.bearer_auth(k);
+    }
+    let resp = req
         .timeout(std::time::Duration::from_secs(120))
         .send()
         .await
-        .map_err(|e| format!("tidak dapat menghubungi layanan AI lokal: {e}"))?;
+        .map_err(|e| format!("tidak dapat menghubungi layanan AI: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("layanan AI menjawab status {}", resp.status()));
     }

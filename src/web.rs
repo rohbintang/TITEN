@@ -863,7 +863,7 @@ fn build_incident_page(
     }
 
     // RCA
-    body.push_str("<h2>Analisis RCA (AI lokal)</h2>");
+    body.push_str("<h2>Analisis RCA</h2>");
     let analysis = crate::incidents::latest_analysis(conn, id);
     match &analysis {
         None => {
@@ -872,7 +872,7 @@ fn build_incident_page(
                     "<form method='post' action='/incidents/{id}/analyze'><button>Jalankan analisis RCA</button></form>"
                 ));
             } else {
-                body.push_str("<p class='err'>Analisis AI tidak tersedia — layanan AI lokal (Ollama/llama.cpp) belum dikonfigurasi. Konfigurasikan di halaman Integrasi. Operasi lain tetap dapat digunakan.</p>");
+                body.push_str("<p class='err'>Analisis AI tidak tersedia — layanan AI (lokal Ollama/llama.cpp atau API eksternal) belum dikonfigurasi. Konfigurasikan di halaman Integrasi. Operasi lain tetap dapat digunakan.</p>");
             }
         }
         Some((model, result, at)) => {
@@ -1024,14 +1024,23 @@ pub async fn incident_analyze(State(st): State<S>, headers: HeaderMap, Path(id):
         Err(r) => return r,
     };
     // kumpulkan konteks tanpa menahan lock saat await
-    let (context, model, base, window_start) = {
+    let (context, model, base, mode, api_key, window_start) = {
         let conn = st.db.lock().unwrap();
         let base = crate::db::setting(&conn, "ai_base_url", "");
         let model = crate::db::setting(&conn, "ai_model", "");
+        let mode = crate::db::setting(&conn, "ai_mode", "lokal");
+        let api_key = {
+            let enc = crate::db::setting(&conn, "ai_api_key", "");
+            if enc.is_empty() {
+                None
+            } else {
+                crate::security::decrypt(&st.data_dir, &enc).ok()
+            }
+        };
         if base.is_empty() {
             return Redirect::to(&format!(
                 "/incidents/{id}?err={}",
-                enc("Layanan AI lokal belum dikonfigurasi — atur di halaman Integrasi.")
+                enc("Layanan AI belum dikonfigurasi — atur di halaman Integrasi.")
             ))
             .into_response();
         }
@@ -1045,7 +1054,7 @@ pub async fn incident_analyze(State(st): State<S>, headers: HeaderMap, Path(id):
         for e in &events {
             context.push_str(&format!("- [{}] {} ({})\n", fmt_ts(e.occurred_at), e.summary, e.evidence_ref));
         }
-        (context, model, base, window_start)
+        (context, model, base, mode, api_key, window_start)
     };
 
     // bukti metrik dari Prometheus (read-only) — evidence selektif
@@ -1092,7 +1101,7 @@ pub async fn incident_analyze(State(st): State<S>, headers: HeaderMap, Path(id):
     };
     let context = format!("{context}{metric_evidence}{log_evidence}");
 
-    match crate::ai::analyze(&st.http, &base, &model, &context).await {
+    match crate::ai::analyze(&st.http, &mode, &base, &model, api_key.as_deref(), &context).await {
         Ok(rca) => {
             let result = serde_json::to_value(&rca).unwrap_or(serde_json::json!({}));
             {
@@ -1170,7 +1179,7 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
     if let Err(r) = admin_only(&u) {
         return r;
     }
-    let (rows, ai_base, ai_model, window) = {
+    let (rows, ai_base, ai_model, ai_mode, window) = {
         let conn = st.db.lock().unwrap();
         let rows = crate::integrations::list(&conn)
             .iter()
@@ -1198,6 +1207,7 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
             rows,
             crate::db::setting(&conn, "ai_base_url", ""),
             crate::db::setting(&conn, "ai_model", ""),
+            crate::db::setting(&conn, "ai_mode", "lokal"),
             crate::db::setting(&conn, "group_window_secs", "300"),
         )
     };
@@ -1212,15 +1222,19 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
 <p><label>Kredensial (opsional, <code>user:pass</code> atau token — dikosongkan bila tidak diubah) <input name='credential'></label></p>
 <p><button>Simpan</button></p></form>
 <table><tr><th>Nama</th><th>Jenis</th><th>URL</th><th>Status</th><th>Aktif</th><th>Keterangan</th><th>Aksi</th></tr>{rows}</table>
-<h2>AI lokal (opsional)</h2>
+<h2>AI (opsional)</h2>
 <form class='block' method='post' action='/integrations'>
 <input type='hidden' name='type' value='ai'>
-<p><label>URL Ollama / llama.cpp <input name='url' value='{}' placeholder='http://localhost:11434'></label></p>
+<p><label>Mode <select name='ai_mode'><option value='lokal'{}>Lokal (Ollama / llama.cpp)</option><option value='eksternal'{}>API eksternal (OpenAI-compatible, berbayar)</option></select></label></p>
+<p><label>URL <input name='url' value='{}' placeholder='http://localhost:11434 atau https://api.openai.com/v1'></label></p>
 <p><label>Model <input name='name' value='{}' placeholder='llama3'></label></p>
+<p><label>API key (mode eksternal; kosongkan bila tidak diubah) <input name='api_key' type='password' autocomplete='new-password'></label></p>
 <p><label>Jendela pengelompokan alert (detik) <input name='window' value='{}'></label></p>
 <p><button>Simpan pengaturan</button></p></form>
-<p>Kredensial disimpan terenkripsi dan tidak ditampilkan kembali.</p>",
+<p>Mode eksternal mengirim data insiden ke penyedia pihak ketiga; mode lokal menjaga data tetap di server Anda. Kredensial disimpan terenkripsi dan tidak ditampilkan kembali.</p>",
         notices(&q),
+        if ai_mode == "lokal" { " selected" } else { "" },
+        if ai_mode == "eksternal" { " selected" } else { "" },
         esc(&ai_base),
         esc(&ai_model),
         esc(&window),
@@ -1241,9 +1255,23 @@ pub async fn integration_save(State(st): State<S>, headers: HeaderMap, Form(form
         if f(&form, "type") == "ai" {
             crate::db::set_setting(&conn, "ai_base_url", f(&form, "url").trim().trim_end_matches('/'));
             crate::db::set_setting(&conn, "ai_model", f(&form, "name").trim());
+            let mode = if f(&form, "ai_mode") == "eksternal" {
+                "eksternal"
+            } else {
+                "lokal"
+            };
+            crate::db::set_setting(&conn, "ai_mode", mode);
+            let key = f(&form, "api_key").trim();
+            if !key.is_empty() {
+                crate::db::set_setting(
+                    &conn,
+                    "ai_api_key",
+                    &crate::security::encrypt(&st.data_dir, key),
+                );
+            }
             let w: i64 = f(&form, "window").parse().unwrap_or(300);
             crate::db::set_setting(&conn, "group_window_secs", &w.clamp(60, 3600).to_string());
-            crate::security::audit(&conn, Some(u.id), "ubah konfigurasi", "AI lokal & pengaturan");
+            crate::security::audit(&conn, Some(u.id), "ubah konfigurasi", &format!("AI mode={mode} & pengaturan"));
             Ok(())
         } else {
             let cred = f(&form, "credential");

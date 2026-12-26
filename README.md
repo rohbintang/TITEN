@@ -10,8 +10,9 @@ single binary, SQLite storage.
 - Connects to Prometheus, Alertmanager (webhook), and Loki (optional), read-only
 - Deduplicates and groups related alerts, turns critical groups into incidents
 - Incident timeline with evidence (metrics, logs, alerts)
-- Optional RCA analysis via a local AI service (Ollama / llama.cpp), always with evidence
-  per hypothesis — the core app works without any AI service
+- Optional RCA analysis via a self-hosted model (Ollama / llama.cpp) or a paid
+  OpenAI-compatible API — always with evidence per hypothesis; the core app works
+  without any AI service
 - Guided investigation (six questions) and recommendations (manual action only)
 - Incident reports exported as HTML and JSON
 - Basic security: encrypted credentials, admin/operator roles, audit trail
@@ -29,7 +30,8 @@ Open http://localhost:8800 and follow the setup wizard. Point Alertmanager at
 ## Requirements
 
 - Rust toolchain (build only)
-- Existing Prometheus and Alertmanager; Loki optional; local Ollama/llama.cpp optional
+- Existing Prometheus and Alertmanager; Loki optional
+- Optional for RCA: self-hosted Ollama/llama.cpp, or a paid OpenAI-compatible API
 
 ## Notes
 
