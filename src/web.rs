@@ -1,0 +1,1457 @@
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::Form;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::AppState;
+
+pub type S = Arc<AppState>;
+
+pub fn esc(s: &str) -> String {
+    s.replace('&', "\x26amp;")
+        .replace('<', "\x26lt;")
+        .replace('>', "\x26gt;")
+        .replace('"', "\x26quot;")
+}
+
+/// Epoch detik → "YYYY-MM-DD HH:MM:SS UTC" (tanpa dependency tanggal).
+pub fn fmt_ts(secs: i64) -> String {
+    let days = secs.div_euclid(86400);
+    let rem = secs.rem_euclid(86400);
+    let (h, mi, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02} UTC")
+}
+
+fn enc(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
+            _ => format!("%{:02X}", c as u8),
+        })
+        .collect()
+}
+
+fn f<'a>(m: &'a HashMap<String, String>, k: &str) -> &'a str {
+    m.get(k).map(|s| s.as_str()).unwrap_or("")
+}
+
+fn page(title: &str, user: Option<&crate::security::User>, body: &str) -> String {
+    let nav = match user {
+        Some(u) => format!(
+            r#"<nav><a href="/dashboard">Dashboard</a> <a href="/alerts">Alert</a> <a href="/incidents">Insiden</a> {}<form class="inline" method="post" action="/logout"><button>Keluar ({})</button></form></nav>"#,
+            if u.role == "admin" {
+                r#"<a href="/integrations">Integrasi</a> <a href="/users">Pengguna</a> "#
+            } else {
+                ""
+            },
+            esc(&u.username)
+        ),
+        None => String::new(),
+    };
+    format!(
+        r#"<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{} — TITEN</title><style>
+body{{font-family:system-ui,sans-serif;max-width:1000px;margin:1.5rem auto;padding:0 1rem;color:#222;line-height:1.45}}
+nav{{display:flex;gap:1rem;align-items:center;margin-bottom:1.25rem;padding:.6rem 0;border-bottom:2px solid #eee}}
+nav a{{color:#0b5;text-decoration:none;font-weight:600}} nav form.inline{{margin-left:auto}}
+table{{border-collapse:collapse;width:100%}} td,th{{border:1px solid #ddd;padding:.4rem;text-align:left;vertical-align:top}}
+.badge{{padding:.15rem .5rem;border-radius:.75rem;font-size:.8rem;font-weight:600}}
+.badge.ok{{background:#dfd}} .badge.bad{{background:#fdd}} .badge.warn{{background:#ffd}} .badge.info{{background:#eef}}
+button{{cursor:pointer;padding:.35rem .8rem}} input,select,textarea{{padding:.3rem;max-width:28rem}}
+details{{margin:.75rem 0;border:1px solid #ddd;border-radius:.4rem;padding:.4rem .7rem;background:#fafafa}}
+summary{{cursor:pointer;font-weight:600}} .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.75rem}}
+.card{{border:1px solid #ddd;border-radius:.5rem;padding:.75rem}} .msg{{background:#dfd;padding:.5rem;border-radius:.4rem}}
+.err{{background:#fdd;padding:.5rem;border-radius:.4rem}} h1{{font-size:1.4rem}} h2{{font-size:1.15rem;margin-top:1.5rem}}
+form.block{{border:1px solid #eee;border-radius:.5rem;padding:.75rem;margin:.5rem 0}}
+</style></head><body>{}<main>{}</main></body></html>"#,
+        esc(title),
+        nav,
+        body
+    )
+}
+
+fn redirect_login() -> Response {
+    Redirect::to("/login").into_response()
+}
+
+fn user_or_login(st: &S, headers: &HeaderMap) -> Result<crate::security::User, Response> {
+    let conn = st.db.lock().unwrap();
+    crate::security::current_user(&conn, headers).ok_or_else(redirect_login)
+}
+
+fn admin_only(u: &crate::security::User) -> Result<(), Response> {
+    if u.role == "admin" {
+        Ok(())
+    } else {
+        Err((
+            StatusCode::FORBIDDEN,
+            Html(page(
+                "Tidak diizinkan",
+                Some(u),
+                "<p class='err'>Halaman ini hanya dapat diakses oleh admin.</p>",
+            )),
+        )
+            .into_response())
+    }
+}
+
+fn notices(q: &HashMap<String, String>) -> String {
+    let mut out = String::new();
+    if let Some(m) = q.get("msg") {
+        out.push_str(&format!("<p class='msg'>{}</p>", esc(m)));
+    }
+    if let Some(e) = q.get("err") {
+        out.push_str(&format!("<p class='err'>{}</p>", esc(e)));
+    }
+    out
+}
+
+// ---------- halaman umum ----------
+
+pub async fn home(State(st): State<S>, headers: HeaderMap) -> Response {
+    {
+        let conn = st.db.lock().unwrap();
+        if crate::db::setting(&conn, "wizard_done", "0") != "1" {
+            return Redirect::to("/setup").into_response();
+        }
+        if crate::security::current_user(&conn, &headers).is_none() {
+            return redirect_login();
+        }
+    }
+    Redirect::to("/dashboard").into_response()
+}
+
+pub async fn login_get(State(st): State<S>, headers: HeaderMap) -> Response {
+    {
+        let conn = st.db.lock().unwrap();
+        if crate::db::setting(&conn, "wizard_done", "0") != "1" {
+            return Redirect::to("/setup").into_response();
+        }
+        if crate::security::current_user(&conn, &headers).is_some() {
+            return Redirect::to("/dashboard").into_response();
+        }
+    }
+    Html(page(
+        "Masuk",
+        None,
+        r#"<h1>Masuk ke TITEN</h1>
+<form class="block" method="post" action="/login">
+<p><label>Username <input name="username" required></label></p>
+<p><label>Password <input name="password" type="password" required></label></p>
+<p><button>Masuk</button></p></form>"#,
+    ))
+    .into_response()
+}
+
+pub async fn login_post(
+    State(st): State<S>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let secure = crate::security::is_secure_request(&headers);
+    let token = {
+        let conn = st.db.lock().unwrap();
+        let user = conn
+            .query_row(
+                "SELECT id, password_hash FROM users WHERE username=?1",
+                [f(&form, "username")],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .ok();
+        match user {
+            Some((id, hash)) if crate::security::verify_password(f(&form, "password"), &hash) => {
+                crate::security::audit(&conn, Some(id), "login", "login berhasil");
+                Some(crate::security::create_session(&conn, id))
+            }
+            _ => {
+                crate::security::audit(&conn, None, "login", "login gagal");
+                None
+            }
+        }
+    };
+    match token {
+        Some(t) => {
+            let mut resp = Redirect::to("/dashboard").into_response();
+            resp.headers_mut().insert(
+                axum::http::header::SET_COOKIE,
+                crate::security::session_cookie(&t, secure).parse().unwrap(),
+            );
+            resp
+        }
+        None => Html(page(
+            "Masuk",
+            None,
+            r#"<h1>Masuk ke TITEN</h1><p class="err">Username atau password salah.</p>
+<form class="block" method="post" action="/login">
+<p><label>Username <input name="username" required></label></p>
+<p><label>Password <input name="password" type="password" required></label></p>
+<p><button>Masuk</button></p></form>"#,
+        ))
+        .into_response(),
+    }
+}
+
+pub async fn logout(State(st): State<S>, headers: HeaderMap) -> Response {
+    {
+        let conn = st.db.lock().unwrap();
+        if let Some(tok) = crate::security::cookie_value(&headers, "titen_session") {
+            conn.execute("DELETE FROM sessions WHERE token=?1", [tok]).ok();
+        }
+    }
+    let mut resp = Redirect::to("/login").into_response();
+    resp.headers_mut().insert(
+        axum::http::header::SET_COOKIE,
+        "titen_session=; Path=/; HttpOnly; Max-Age=0".parse().unwrap(),
+    );
+    resp
+}
+
+// ---------- setup wizard ----------
+
+pub async fn setup_get(
+    State(st): State<S>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let step: u8 = q.get("step").and_then(|s| s.parse().ok()).unwrap_or(1).clamp(1, 6);
+    {
+        let conn = st.db.lock().unwrap();
+        if crate::db::setting(&conn, "wizard_done", "0") == "1" {
+            return Redirect::to("/dashboard").into_response();
+        }
+    }
+    let host = host_of(&headers);
+    let body = {
+        let conn = st.db.lock().unwrap();
+        wizard_step(&conn, step, &host)
+    };
+    Html(page(
+        &format!("Setup — Langkah {step}/6"),
+        None,
+        &body,
+    ))
+    .into_response()
+}
+
+fn host_of(headers: &HeaderMap) -> String {
+    let proto = if crate::security::is_secure_request(headers) {
+        "https"
+    } else {
+        "http"
+    };
+    let host = headers
+        .get("host")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("localhost:8800");
+    format!("{proto}://{host}")
+}
+
+fn wizard_step(conn: &rusqlite::Connection, step: u8, host: &str) -> String {
+    let head = |s: &str| format!("<h1>Setup TITEN — {s}</h1>");
+    match step {
+        1 => format!(
+            "{}<p>Selamat datang di TITEN. Platform ini membantu Anda memahami infrastruktur melalui data monitoring yang sudah ada. Mulai dengan membuat akun admin.</p>
+<form class='block' method='post' action='/setup'><input type='hidden' name='step' value='1'>
+<p><label>Username admin <input name='username' required minlength='3'></label></p>
+<p><label>Password admin (min. 8 karakter) <input name='password' type='password' required minlength='8'></label></p>
+<p><button>Lanjut</button></p></form>",
+            head("Welcome")
+        ),
+        2 => format!(
+            "{}<p>Hubungkan Prometheus agar TITEN dapat membaca data metrik Anda (akses read-only). Isi URL Prometheus, misalnya <code>http://prometheus:9090</code>.</p>
+<form class='block' method='post' action='/setup'><input type='hidden' name='step' value='2'>
+<p><label>URL Prometheus <input name='url' type='url' required placeholder='http://prometheus:9090'></label></p>
+<p><label>Kredensial (opsional, format <code>user:pass</code> atau token) <input name='credential'></label></p>
+<p><button>Simpan & Lanjut</button> <button name='skip' value='1' formnovalidate>Lewati</button></p></form>",
+            head("Connect Prometheus")
+        ),
+        3 => format!(
+            "{}<p>Hubungkan Loki (opsional) agar TITEN dapat membaca log untuk investigasi. Boleh dilewati.</p>
+<form class='block' method='post' action='/setup'><input type='hidden' name='step' value='3'>
+<p><label>URL Loki <input name='url' type='url' placeholder='http://loki:3100'></label></p>
+<p><label>Kredensial (opsional) <input name='credential'></label></p>
+<p><button>Simpan & Lanjut</button> <button name='skip' value='1' formnovalidate>Lewati</button></p></form>",
+            head("Connect Loki (opsional)")
+        ),
+        4 => format!(
+            "{}<p>Arahkan Alertmanager ke TITEN agar alert diterima dan dikelompokkan menjadi insiden. Salin konfigurasi berikut ke <code>alertmanager.yml</code> Anda, lalu isi URL Alertmanager untuk uji koneksi.</p>
+<pre>{}</pre>
+<form class='block' method='post' action='/setup'><input type='hidden' name='step' value='4'>
+<p><label>URL Alertmanager <input name='url' type='url' placeholder='http://alertmanager:9093'></label></p>
+<p><button>Simpan & Lanjut</button> <button name='skip' value='1' formnovalidate>Lewati</button></p></form>",
+            head("Configure Alertmanager webhook"),
+            esc(&format!(
+                "receivers:\n  - name: 'titen'\n    webhook_configs:\n      - url: '{host}/webhook/alertmanager'\n\nroute:\n  receiver: 'titen'"
+            ))
+        ),
+        5 => {
+            let mut tests = String::new();
+            for it in crate::integrations::list(conn) {
+                let status = match it.health_status.as_str() {
+                    "ok" => "<span class='badge ok'>terhubung</span>",
+                    "bad" => "<span class='badge bad'>bermasalah</span>",
+                    _ => "<span class='badge info'>belum diuji</span>",
+                };
+                tests.push_str(&format!(
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                    esc(&it.name),
+                    esc(&it.kind),
+                    status,
+                    esc(it.last_error.as_deref().unwrap_or("-")),
+                ));
+            }
+            if tests.is_empty() {
+                tests = "<tr><td colspan='4'>Belum ada integrasi yang dikonfigurasi — tidak masalah, Anda dapat menambahkannya nanti.</td></tr>".into();
+            }
+            format!(
+                "{}<p>Uji koneksi integrasi yang sudah dikonfigurasi.</p>
+<table><tr><th>Nama</th><th>Jenis</th><th>Status</th><th>Keterangan</th></tr>{}</table>
+<p><form class='inline' method='post' action='/setup'><input type='hidden' name='step' value='5'><button>Uji ulang semua & Lanjut</button></form></p>",
+                head("Test integrations"),
+                tests
+            )
+        }
+        _ => format!(
+            "{}<p>Setup selesai. TITEN siap digunakan: dashboard, alert, insiden, dan laporan tersedia di menu. Integrasi dapat diubah kapan saja melalui halaman Integrasi.</p>
+<form method='post' action='/setup'><input type='hidden' name='step' value='6'><button>Selesai</button></form>",
+            head("Finish setup")
+        ),
+    }
+}
+
+pub async fn setup_post(
+    State(st): State<S>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let step: u8 = f(&form, "step").parse().unwrap_or(1);
+    let skip = f(&form, "skip") == "1";
+    let result: Result<u8, String> = (|| {
+        let conn = st.db.lock().unwrap();
+        match step {
+            1 => {
+                let (u, p) = (f(&form, "username").trim(), f(&form, "password"));
+                if !crate::security::valid_username(u) {
+                    Err("Username minimal 3 karakter (huruf, angka, titik, strip).".into())
+                } else if !crate::security::valid_password(p) {
+                    Err("Password harus 8-256 karakter.".into())
+                } else {
+                    let n: i64 = conn
+                        .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+                        .unwrap_or(1);
+                    if n == 0 {
+                        conn.execute(
+                            "INSERT INTO users(username,password_hash,role,created_at) VALUES(?1,?2,'admin',?3)",
+                            rusqlite::params![u, crate::security::hash_password(p), crate::db::now()],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        crate::security::audit(&conn, None, "setup", "akun admin dibuat");
+                    }
+                    Ok(2)
+                }
+            }
+            2 | 3 | 4 => {
+                if skip || f(&form, "url").trim().is_empty() {
+                    Ok(step + 1)
+                } else {
+                    let kind = match step {
+                        2 => "prometheus",
+                        3 => "loki",
+                        _ => "alertmanager",
+                    };
+                    let cred = f(&form, "credential");
+                    crate::integrations::upsert(
+                        &conn,
+                        &st.data_dir,
+                        kind,
+                        kind,
+                        f(&form, "url"),
+                        if cred.is_empty() { Some("") } else { Some(cred) },
+                    )
+                    .map_err(|e| e.to_string())?;
+                    crate::security::audit(&conn, None, "setup", &format!("integrasi {kind} disimpan"));
+                    Ok(step + 1)
+                }
+            }
+            5 => {
+                // hasil uji koneksi ditampilkan oleh halaman langkah 5 berikutnya
+                Ok(5)
+            }
+            _ => {
+                crate::db::set_setting(&conn, "wizard_done", "1");
+                Ok(6)
+            }
+        }
+    })();
+    match result {
+        Ok(2) => {
+            // login otomatis akun admin yang baru dibuat saat wizard
+            let token = {
+                let conn = st.db.lock().unwrap();
+                conn.query_row("SELECT id FROM users ORDER BY id LIMIT 1", [], |r| r.get::<_, i64>(0))
+                    .ok()
+                    .map(|id| crate::security::create_session(&conn, id))
+            };
+            let mut resp = Redirect::to("/setup?step=2").into_response();
+            if let Some(t) = token {
+                let secure = crate::security::is_secure_request(&headers);
+                resp.headers_mut().insert(
+                    axum::http::header::SET_COOKIE,
+                    crate::security::session_cookie(&t, secure).parse().unwrap(),
+                );
+            }
+            resp
+        }
+        Ok(5) => {
+            test_all(&st).await;
+            Redirect::to("/setup?step=5").into_response()
+        }
+        Ok(6) => Redirect::to("/dashboard").into_response(),
+        Ok(n) => Redirect::to(&format!("/setup?step={n}")).into_response(),
+        Err(e) => Redirect::to(&format!("/setup?step={step}&err={}", enc(&e))).into_response(),
+    }
+}
+
+/// Uji koneksi semua integrasi (dipakai wizard langkah 5).
+async fn test_all(st: &S) {
+    let items = {
+        let conn = st.db.lock().unwrap();
+        crate::integrations::list(&conn)
+    };
+    for it in items {
+        let r = crate::integrations::test(&st.http, &st.data_dir, &it).await;
+        let (status, err) = match r {
+            Ok(_) => ("ok", None),
+            Err(e) => ("bad", Some(e)),
+        };
+        let conn = st.db.lock().unwrap();
+        conn.execute(
+            "UPDATE integrations SET health_status=?2,last_check_at=?3,last_error=?4 WHERE id=?1",
+            rusqlite::params![it.id, status, crate::db::now(), err],
+        )
+        .ok();
+    }
+}
+
+// ---------- dashboard ----------
+
+pub async fn dashboard(State(st): State<S>, headers: HeaderMap) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let (cards, incidents_html, tech) = {
+        let conn = st.db.lock().unwrap();
+        let active: i64 = conn
+            .query_row("SELECT COUNT(*) FROM incidents WHERE status != 'closed'", [], |r| r.get(0))
+            .unwrap_or(0);
+        let critical: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM alerts WHERE status='firing' AND severity='critical'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let hosts_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM alerts", [], |r| r.get(0))
+            .unwrap_or(0);
+        let inc_rows = crate::incidents::list(&conn);
+        let unacked: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM alerts WHERE status='firing' AND acknowledged_at IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let unanalyzed: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM incidents i WHERE i.status != 'closed'
+                 AND NOT EXISTS (SELECT 1 FROM ai_analyses a WHERE a.incident_id = i.id)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+
+        let health = if critical > 0 {
+            "<span class='badge bad'>Bermasalah</span>"
+        } else if active > 0 {
+            "<span class='badge warn'>Perlu perhatian</span>"
+        } else {
+            "<span class='badge ok'>Sehat</span>"
+        };
+
+        let cards = format!(
+            "<div class='grid'>
+<div class='card'><b>Kesehatan infrastruktur</b><p>{health}</p></div>
+<div class='card'><b>Insiden aktif</b><p>{active}</p></div>
+<div class='card'><b>Alert kritis</b><p>{critical}</p></div>
+<div class='card'><b>Alert tercatat</b><p>{hosts_count}</p></div>
+</div>"
+        );
+
+        let mut recs = String::new();
+        if unacked > 0 {
+            recs.push_str(&format!(
+                "<li><a href='/alerts'>{unacked} alert belum ditangani</a> — periksa dan acknowledge agar tidak terlewat.</li>"
+            ));
+        }
+        if unanalyzed > 0 {
+            recs.push_str(&format!(
+                "<li><a href='/incidents'>{unanalyzed} insiden belum dianalisis</a> — jalankan analisis RCA dari halaman insiden.</li>"
+            ));
+        }
+        if recs.is_empty() {
+            recs = "<li>Tidak ada tindakan yang mendesak saat ini.</li>".into();
+        }
+        let recs = format!("<h2>Tindakan yang disarankan</h2><ul>{recs}</ul>");
+
+        let mut inc_html = String::new();
+        for i in inc_rows.iter().take(6) {
+            inc_html.push_str(&format!(
+                "<tr><td><a href='/incidents/{}'>{}</a></td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                i.id,
+                esc(&i.title),
+                esc(&i.status),
+                esc(&i.severity),
+                esc(&fmt_ts(i.created_at)),
+            ));
+        }
+        if inc_html.is_empty() {
+            inc_html = "<tr><td colspan='4'>Belum ada insiden.</td></tr>".into();
+        }
+        let incidents_html = format!(
+            "<h2>Insiden terbaru</h2><table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Dibuat</th></tr>{inc_html}</table>{recs}"
+        );
+
+        let tech = format!(
+            "<details><summary>Detail teknis</summary><p>Query yang digunakan: <code>up</code> (Prometheus), endpoint <code>/api/v1/targets</code>. Jumlah alert di database: {hosts_count}.</p></details>"
+        );
+        (cards, incidents_html, tech)
+    };
+
+    // data host dari Prometheus (di luar lock)
+    let hosts_html = {
+        let it = {
+            let conn = st.db.lock().unwrap();
+            crate::integrations::by_type(&conn, "prometheus")
+        };
+        match it {
+        None => {
+            "<h2>Host yang dipantau</h2><p>Data belum tersedia — hubungkan Prometheus untuk melihat host dan kesehatan layanan.</p>".to_string()
+        }
+        Some(it) => {
+            match crate::integrations::prometheus_targets(&st.http, &st.data_dir, &it).await
+            {
+                Ok(targets) if targets.is_empty() => {
+                    "<h2>Host yang dipantau</h2><p>Data belum tersedia — Prometheus belum melaporkan target aktif.</p>".into()
+                }
+                Ok(targets) => {
+                    let mut rows = String::new();
+                    for (instance, job, health) in targets.iter().take(50) {
+                        let badge = if health == "up" {
+                            "<span class='badge ok'>sehat</span>"
+                        } else {
+                            "<span class='badge bad'>bermasalah</span>"
+                        };
+                        rows.push_str(&format!(
+                            "<tr><td>{}</td><td>{}</td><td>{badge}</td></tr>",
+                            esc(instance),
+                            esc(job)
+                        ));
+                    }
+                    format!("<h2>Host yang dipantau</h2><table><tr><th>Host</th><th>Pekerjaan</th><th>Kesehatan</th></tr>{rows}</table>")
+                }
+                Err(e) => format!(
+                    "<h2>Host yang dipantau</h2><p class='err'>{}</p><details><summary>Detail teknis</summary><p>{}</p></details>",
+                    esc(&e),
+                    esc(&e)
+                ),
+            }
+        }
+        }
+    };
+
+    let _ = &u;
+    Html(page(
+        "Dashboard",
+        Some(&u),
+        &format!("<h1>Dashboard</h1>{cards}{hosts_html}{incidents_html}{tech}"),
+    ))
+    .into_response()
+}
+
+// ---------- alert ----------
+
+pub async fn alerts_page(State(st): State<S>, headers: HeaderMap) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let rows = {
+        let conn = st.db.lock().unwrap();
+        conn.prepare(
+            "SELECT id,alertname,severity,labels_json,status,received_at,acknowledged_at FROM alerts ORDER BY id DESC LIMIT 200",
+        )
+        .and_then(|mut s| {
+            s.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, i64>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
+                ))
+            })
+            .map(|it| it.flatten().collect::<Vec<_>>())
+        })
+        .unwrap_or_default()
+    };
+    let mut body = String::from("<h1>Alert</h1><table><tr><th>Alert</th><th>Severity</th><th>Sumber</th><th>Status</th><th>Diterima</th><th>Aksi</th></tr>");
+    for (id, name, sev, labels, status, received, ack) in &rows {
+        let badge = match sev.as_str() {
+            "critical" => "<span class='badge bad'>critical</span>",
+            "warning" => "<span class='badge warn'>warning</span>",
+            _ => "<span class='badge info'>info</span>",
+        };
+        let ack_btn = if ack.is_some() {
+            "<span class='badge ok'>sudah ditangani</span>".to_string()
+        } else {
+            format!("<form class='inline' method='post' action='/alerts/{id}/ack'><button>Acknowledge</button></form>")
+        };
+        body.push_str(&format!(
+            "<tr><td>{}</td><td>{badge}</td><td><details><summary>label</summary><code>{}</code></details></td><td>{}</td><td>{}</td><td>{ack_btn}</td></tr>",
+            esc(name),
+            esc(labels),
+            esc(status),
+            esc(&fmt_ts(*received)),
+        ));
+    }
+    if rows.is_empty() {
+        body.push_str("<tr><td colspan='6'>Belum ada alert. Alert dari Alertmanager akan muncul di sini.</td></tr>");
+    }
+    body.push_str("</table>");
+    Html(page("Alert", Some(&u), &body)).into_response()
+}
+
+pub async fn alert_ack(State(st): State<S>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    {
+        let conn = st.db.lock().unwrap();
+        conn.execute(
+            "UPDATE alerts SET acknowledged_by=?2, acknowledged_at=?3 WHERE id=?1",
+            rusqlite::params![id, u.id, crate::db::now()],
+        )
+        .ok();
+        crate::security::audit(&conn, Some(u.id), "acknowledge alert", &format!("alert #{id}"));
+    }
+    Redirect::to("/alerts").into_response()
+}
+
+// ---------- insiden ----------
+
+pub async fn incidents_page(State(st): State<S>, headers: HeaderMap) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let rows = {
+        let conn = st.db.lock().unwrap();
+        crate::incidents::list(&conn)
+    };
+    let mut body = String::from("<h1>Insiden</h1>\
+        <form class='block' method='post' action='/incidents'>\
+        <p><label>Judul <input name='title' required></label> \
+        <label>Severity <select name='severity'><option>warning</option><option>critical</option><option>info</option></select></label></p>\
+        <p><label>Catatan awal (opsional) <input name='note'></label> <button>Buat insiden</button></p></form>\
+        <table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Mulai</th><th>Penanggung jawab</th></tr>");
+    for i in &rows {
+        body.push_str(&format!(
+            "<tr><td><a href='/incidents/{}'>{}</a></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            i.id,
+            esc(&i.title),
+            esc(&i.status),
+            esc(&i.severity),
+            esc(&i.started_at.map(fmt_ts).unwrap_or_else(|| "-".into())),
+            esc(i.assigned_name.as_deref().unwrap_or("-")),
+        ));
+    }
+    if rows.is_empty() {
+        body.push_str("<tr><td colspan='5'>Belum ada insiden.</td></tr>");
+    }
+    body.push_str("</table>");
+    Html(page("Insiden", Some(&u), &body)).into_response()
+}
+
+pub async fn incident_create(
+    State(st): State<S>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let res = {
+        let conn = st.db.lock().unwrap();
+        let created = crate::incidents::create(&conn, f(&form, "title"), f(&form, "severity"), Some(f(&form, "note")));
+        if let Ok(id) = &created {
+            crate::security::audit(&conn, Some(u.id), "buat insiden", &format!("insiden #{id}"));
+        }
+        created
+    };
+    match res {
+        Ok(id) => Redirect::to(&format!("/incidents/{id}")).into_response(),
+        Err(e) => Redirect::to(&format!("/incidents?err={}", enc(&e))).into_response(),
+    }
+}
+
+pub async fn incident_detail(
+    State(st): State<S>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let body = {
+        let conn = st.db.lock().unwrap();
+        match build_incident_page(&conn, &st.data_dir, id, &q) {
+            Some(b) => b,
+            None => {
+                return Html(page(
+                    "Tidak ditemukan",
+                    Some(&u),
+                    "<p class='err'>Insiden tidak ditemukan.</p>",
+                ))
+                .into_response()
+            }
+        }
+    };
+    Html(page(&format!("Insiden #{id}"), Some(&u), &body)).into_response()
+}
+
+fn build_incident_page(
+    conn: &rusqlite::Connection,
+    data_dir: &std::path::Path,
+    id: i64,
+    q: &HashMap<String, String>,
+) -> Option<String> {
+    let inc = crate::incidents::get(conn, id)?;
+    let events = crate::incidents::events(conn, id);
+    let (sections, recs) = crate::investigation::guided(conn, id);
+    let ai_configured = !crate::db::setting(conn, "ai_base_url", "").is_empty();
+
+    let mut body = format!(
+        "<h1>{}</h1><p><span class='badge info'>{}</span> <span class='badge {}'>{}</span> — mulai {} · dibuat {}</p>{}",
+        esc(&inc.title),
+        esc(&inc.status),
+        if inc.status == "closed" { "ok" } else { "warn" },
+        esc(&inc.severity),
+        esc(&inc.started_at.map(fmt_ts).unwrap_or_else(|| "-".into())),
+        esc(&fmt_ts(inc.created_at)),
+        notices(q),
+    );
+
+    if let Some(note) = &inc.resolution_note {
+        body.push_str(&format!("<p><b>Catatan penyelesaian:</b> {}</p>", esc(note)));
+    }
+
+    // aksi insiden
+    let users: Vec<(i64, String)> = conn
+        .prepare("SELECT id, username FROM users ORDER BY username")
+        .and_then(|mut s| {
+            s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map(|it| it.flatten().collect())
+        })
+        .unwrap_or_default();
+    let user_opts: String = users
+        .iter()
+        .map(|(uid, name)| {
+            format!(
+                "<option value='{uid}'{}>{}</option>",
+                if Some(*uid) == inc.assigned_to { " selected" } else { "" },
+                esc(name)
+            )
+        })
+        .collect();
+
+    if inc.status != "closed" {
+        body.push_str(&format!(
+            "<h2>Kelola insiden</h2>
+<form class='block' method='post' action='/incidents/{id}'>
+<input type='hidden' name='action' value='status'>
+<p><label>Status <select name='status'>
+<option value='open'{}>open</option><option value='investigating'{}>investigating</option><option value='resolved'{}>resolved</option>
+</select></label> <button>Ubah status</button></p></form>
+<form class='block' method='post' action='/incidents/{id}'>
+<input type='hidden' name='action' value='assign'>
+<p><label>Penanggung jawab <select name='assignee'><option value=''>— tidak ditugaskan —</option>{user_opts}</select></label> <button>Tugaskan</button></p></form>
+<form class='block' method='post' action='/incidents/{id}'>
+<input type='hidden' name='action' value='note'>
+<p><label>Catatan <textarea name='note' required rows='2' cols='60'></textarea></label> <button>Tambah catatan</button></p></form>
+<form class='block' method='post' action='/incidents/{id}'>
+<input type='hidden' name='action' value='evidence'>
+<p><label>Jenis <select name='kind'><option>metric</option><option>log</option><option>alert</option><option>link</option></select></label>
+<label>Referensi (query, URL, dsb.) <input name='ref' required></label></p>
+<p><label>Ringkasan bukti <input name='summary' required></label> <button>Lampirkan bukti</button></p></form>
+<form class='block' method='post' action='/incidents/{id}'>
+<input type='hidden' name='action' value='close'>
+<p><label>Catatan penyelesaian (wajib) <input name='resolution_note' required></label> <button>Tutup insiden</button></p></form>",
+            if inc.status == "open" { " selected" } else { "" },
+            if inc.status == "investigating" { " selected" } else { "" },
+            if inc.status == "resolved" { " selected" } else { "" },
+        ));
+    }
+
+    // timeline
+    body.push_str("<h2>Timeline</h2><table><tr><th>Waktu</th><th>Jenis</th><th>Ringkasan</th><th>Bukti</th></tr>");
+    for e in &events {
+        body.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td><details><summary>detail</summary><code>{}</code></details></td></tr>",
+            esc(&fmt_ts(e.occurred_at)),
+            esc(&e.kind),
+            esc(&e.summary),
+            esc(&e.evidence_ref),
+        ));
+    }
+    if events.is_empty() {
+        body.push_str("<tr><td colspan='4'>Belum ada peristiwa.</td></tr>");
+    }
+    body.push_str("</table>");
+
+    // investigasi terpandu
+    body.push_str("<h2>Investigasi terpandu</h2>");
+    for s in sections {
+        let badge = if s.known { "<span class='badge ok'>diketahui</span>" } else { "<span class='badge warn'>belum diketahui</span>" };
+        body.push_str(&format!(
+            "<p><b>{}</b> {badge}<br>{}</p>",
+            esc(&s.question),
+            esc(&s.answer)
+        ));
+    }
+
+    // rekomendasi
+    body.push_str("<h2>Rekomendasi tindakan</h2>");
+    if recs.is_empty() {
+        body.push_str("<p>Tidak ada rekomendasi saat ini.</p>");
+    }
+    for r in &recs {
+        body.push_str(&format!(
+            "<div class='card'><p><b>Apa:</b> {}</p><p><b>Mengapa:</b> {}</p><p><b>Bukti:</b> {}</p><p><b>Risiko:</b> {}</p><p><b>Cara verifikasi:</b> {}</p></div>",
+            esc(&r.apa), esc(&r.mengapa), esc(&r.bukti), esc(&r.risiko), esc(&r.verifikasi)
+        ));
+    }
+
+    // RCA
+    body.push_str("<h2>Analisis RCA (AI lokal)</h2>");
+    let analysis = crate::incidents::latest_analysis(conn, id);
+    match &analysis {
+        None => {
+            if ai_configured {
+                body.push_str(&format!(
+                    "<form method='post' action='/incidents/{id}/analyze'><button>Jalankan analisis RCA</button></form>"
+                ));
+            } else {
+                body.push_str("<p class='err'>Analisis AI tidak tersedia — layanan AI lokal (Ollama/llama.cpp) belum dikonfigurasi. Konfigurasikan di halaman Integrasi. Operasi lain tetap dapat digunakan.</p>");
+            }
+        }
+        Some((model, result, at)) => {
+            body.push_str(&format!(
+                "<p>Model: <code>{}</code> — {} <form class='inline' method='post' action='/incidents/{id}/analyze'><button>Perbarui analisis</button></form></p>",
+                esc(model),
+                esc(&fmt_ts(*at))
+            ));
+            body.push_str(&format!(
+                "<div class='card'><b>Ringkasan masalah</b><p>{}</p></div>",
+                esc(result["ringkasan"].as_str().unwrap_or("-"))
+            ));
+            let fakta: String = result["fakta"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|x| format!("<li>{}</li>", esc(x.as_str().unwrap_or(""))))
+                        .collect()
+                })
+                .unwrap_or_default();
+            body.push_str(&format!("<p><b>Fakta yang ditemukan:</b></p><ul>{fakta}</ul>"));
+            body.push_str("<p><b>Kemungkinan penyebab:</b></p>");
+            if let Some(causes) = result["kemungkinan_penyebab"].as_array() {
+                for (idx, c) in causes.iter().enumerate() {
+                    let label = c["label"].as_str().unwrap_or("dugaan");
+                    let badge = if label == "terkonfirmasi" {
+                        "<span class='badge ok'>terkonfirmasi</span>"
+                    } else {
+                        "<span class='badge warn'>dugaan</span>"
+                    };
+                    let claim = if c["klaim_tanpa_bukti"].as_bool().unwrap_or(false) {
+                        " <span class='badge bad'>klaim tanpa bukti</span>"
+                    } else {
+                        ""
+                    };
+                    let bukti: String = c["bukti_pendukung"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .map(|x| format!("<li>{}</li>", esc(x.as_str().unwrap_or(""))))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let confirm = if label != "terkonfirmasi" && inc.status != "closed" {
+                        format!("<form class='inline' method='post' action='/incidents/{id}'><input type='hidden' name='action' value='confirm_cause'><input type='hidden' name='index' value='{idx}'><button>Konfirmasi penyebab</button></form>")
+                    } else {
+                        String::new()
+                    };
+                    body.push_str(&format!(
+                        "<div class='card'><p><b>{}</b> {badge}{claim}</p><p>Bukti pendukung:</p><ul>{bukti}</ul>{confirm}</div>",
+                        esc(c["penyebab"].as_str().unwrap_or("-"))
+                    ));
+                }
+            }
+            let contra: String = result["bukti_bertentangan"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|x| format!("<li>{}</li>", esc(x.as_str().unwrap_or(""))))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let steps: String = result["langkah_pemeriksaan"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|x| format!("<li>{}</li>", esc(x.as_str().unwrap_or(""))))
+                        .collect()
+                })
+                .unwrap_or_default();
+            body.push_str(&format!(
+                "<p><b>Bukti yang bertentangan:</b></p><ul>{contra}</ul><p><b>Langkah pemeriksaan selanjutnya:</b></p><ul>{steps}</ul>"
+            ));
+        }
+    }
+
+    body.push_str(&format!(
+        "<h2>Laporan</h2><p><a href='/incidents/{id}/report.html'>Unduh laporan HTML</a> · <a href='/incidents/{id}/report.json'>Unduh laporan JSON</a></p>"
+    ));
+
+    // detail teknis (progressive disclosure)
+    let labels: String = {
+        let mut out = String::new();
+        for e in &events {
+            if e.evidence_ref != "{}" {
+                out.push_str(&format!("<li><code>{}</code></li>", esc(&e.evidence_ref)));
+            }
+        }
+        if out.is_empty() {
+            out = "<li>belum ada</li>".into();
+        }
+        out
+    };
+    body.push_str(&format!(
+        "<details><summary>Detail teknis</summary><p>Referensi bukti (JSON mentah):</p><ul>{labels}</ul><p>Query investigasi memakai endpoint read-only Prometheus HTTP API dan Loki HTTP API.</p></details>"
+    ));
+    let _ = data_dir;
+    Some(body)
+}
+
+pub async fn incident_update(
+    State(st): State<S>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let res = {
+        let conn = st.db.lock().unwrap();
+        let r = match f(&form, "action") {
+            "status" => crate::incidents::set_status(&conn, id, f(&form, "status"), &u),
+            "assign" => {
+                let v = f(&form, "assignee").parse::<i64>().ok();
+                crate::incidents::assign(&conn, id, v, &u)
+            }
+            "note" => crate::incidents::add_note(&conn, id, f(&form, "note"), &u),
+            "evidence" => crate::incidents::add_evidence(
+                &conn,
+                id,
+                f(&form, "kind"),
+                f(&form, "ref"),
+                f(&form, "summary"),
+                &u,
+            ),
+            "close" => crate::incidents::close(&conn, id, f(&form, "resolution_note"), &u),
+            "confirm_cause" => {
+                let idx = f(&form, "index").parse::<usize>().unwrap_or(usize::MAX);
+                crate::incidents::confirm_cause(&conn, id, idx, &u)
+            }
+            _ => Err("Aksi tidak dikenal".into()),
+        };
+        if r.is_ok() {
+            crate::security::audit(&conn, Some(u.id), "ubah insiden", &format!("insiden #{id}"));
+        }
+        r
+    };
+    match res {
+        Ok(()) => Redirect::to(&format!("/incidents/{id}?msg=Perubahan%20tersimpan")).into_response(),
+        Err(e) => Redirect::to(&format!("/incidents/{id}?err={}", enc(&e))).into_response(),
+    }
+}
+
+pub async fn incident_analyze(State(st): State<S>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    // kumpulkan konteks tanpa menahan lock saat await
+    let (context, model, base, window_start) = {
+        let conn = st.db.lock().unwrap();
+        let base = crate::db::setting(&conn, "ai_base_url", "");
+        let model = crate::db::setting(&conn, "ai_model", "");
+        if base.is_empty() {
+            return Redirect::to(&format!(
+                "/incidents/{id}?err={}",
+                enc("Layanan AI lokal belum dikonfigurasi — atur di halaman Integrasi.")
+            ))
+            .into_response();
+        }
+        let events = crate::incidents::events(&conn, id);
+        let inc = match crate::incidents::get(&conn, id) {
+            Some(i) => i,
+            None => return Redirect::to("/incidents").into_response(),
+        };
+        let window_start = inc.started_at.unwrap_or_else(|| crate::db::now() - 3600);
+        let mut context = format!("Insiden: {} (severity {}, status {}, mulai {})\nPeristiwa:\n", inc.title, inc.severity, inc.status, inc.started_at.map(fmt_ts).unwrap_or_else(|| "-".into()));
+        for e in &events {
+            context.push_str(&format!("- [{}] {} ({})\n", fmt_ts(e.occurred_at), e.summary, e.evidence_ref));
+        }
+        (context, model, base, window_start)
+    };
+
+    // bukti metrik dari Prometheus (read-only) — evidence selektif
+    let metric_evidence = {
+        let it = {
+            let conn = st.db.lock().unwrap();
+            crate::integrations::by_type(&conn, "prometheus")
+        };
+        match it {
+            Some(it) => {
+                match crate::integrations::prometheus_query(&st.http, &st.data_dir, &it, "up").await {
+                    Ok(summary) => format!("Bukti metrik (PromQL `up`): {summary}\n"),
+                    Err(e) => format!("Bukti metrik tidak tersedia: {e}\n"),
+                }
+            }
+            None => String::new(),
+        }
+    };
+    // bukti log dari Loki (opsional) — label + rentang waktu insiden
+    let log_evidence = {
+        let it = {
+            let conn = st.db.lock().unwrap();
+            crate::integrations::by_type(&conn, "loki")
+        };
+        match it {
+            Some(it) => {
+                let selector = format!(r#"{{job=~".+"}}"#);
+                match crate::integrations::loki_query(
+                    &st.http,
+                    &st.data_dir,
+                    &it,
+                    &selector,
+                    window_start,
+                    crate::db::now(),
+                )
+                .await
+                {
+                    Ok(logs) => format!("Bukti log (LogQL {selector}):\n{logs}\n"),
+                    Err(e) => format!("Bukti log tidak tersedia: {e}\n"),
+                }
+            }
+            None => String::new(),
+        }
+    };
+    let context = format!("{context}{metric_evidence}{log_evidence}");
+
+    match crate::ai::analyze(&st.http, &base, &model, &context).await {
+        Ok(rca) => {
+            let result = serde_json::to_value(&rca).unwrap_or(serde_json::json!({}));
+            {
+                let conn = st.db.lock().unwrap();
+                crate::incidents::save_analysis(&conn, id, &model, &result, &serde_json::json!({"metric": "up"}));
+                crate::alerts::add_event(
+                    &conn,
+                    id,
+                    "ai",
+                    crate::db::now(),
+                    &format!("Analisis RCA selesai (model {model})"),
+                );
+                crate::security::audit(&conn, Some(u.id), "analisis RCA", &format!("insiden #{id}"));
+            }
+            Redirect::to(&format!("/incidents/{id}?msg=Analisis%20RCA%20selesai")).into_response()
+        }
+        Err(e) => Redirect::to(&format!("/incidents/{id}?err={}", enc(&e))).into_response(),
+    }
+}
+
+// ---------- laporan ----------
+
+pub async fn report_html(State(st): State<S>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    if user_or_login(&st, &headers).is_err() {
+        return redirect_login();
+    }
+    {
+        let conn = st.db.lock().unwrap();
+        match crate::report::incident_html(&conn, id) {
+            Ok(html) => {
+                let mut resp = Html(html).into_response();
+                resp.headers_mut().insert(
+                    axum::http::header::CONTENT_TYPE,
+                    "text/html; charset=utf-8".parse().unwrap(),
+                );
+                return resp;
+            }
+            Err(e) => {
+                return (StatusCode::NOT_FOUND, esc(&e)).into_response();
+            }
+        }
+    }
+}
+
+pub async fn report_json(State(st): State<S>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    if user_or_login(&st, &headers).is_err() {
+        return redirect_login();
+    }
+    let conn = st.db.lock().unwrap();
+    match crate::report::incident_json(&conn, id) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::NOT_FOUND, esc(&e)).into_response(),
+    }
+}
+
+// Json kecil tanpa dependency tambahan
+struct Json(serde_json::Value);
+impl IntoResponse for Json {
+    fn into_response(self) -> Response {
+        (
+            [(axum::http::header::CONTENT_TYPE, "application/json; charset=utf-8")],
+            self.0.to_string(),
+        )
+            .into_response()
+    }
+}
+
+// ---------- integrasi ----------
+
+pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if let Err(r) = admin_only(&u) {
+        return r;
+    }
+    let (rows, ai_base, ai_model, window) = {
+        let conn = st.db.lock().unwrap();
+        let rows = crate::integrations::list(&conn)
+            .iter()
+            .map(|it| {
+                let badge = match it.health_status.as_str() {
+                    "ok" => "<span class='badge ok'>terhubung</span>",
+                    "bad" => "<span class='badge bad'>bermasalah</span>",
+                    _ => "<span class='badge info'>belum diuji</span>",
+                };
+                let enabled = if it.enabled { "aktif" } else { "dinonaktifkan" };
+                format!(
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{badge}</td><td>{enabled}</td><td>{}</td>
+<td><form class='inline' method='post' action='/integrations/{}/test'><button>Uji</button></form>
+<form class='inline' method='post' action='/integrations/{}/enable'><button>Aktifkan</button></form>
+<form class='inline' method='post' action='/integrations/{}/disable'><button>Nonaktifkan</button></form></td></tr>",
+                    esc(&it.name),
+                    esc(&it.kind),
+                    esc(&it.url),
+                    esc(it.last_error.as_deref().unwrap_or("-")),
+                    it.id, it.id, it.id,
+                )
+            })
+            .collect::<String>();
+        (
+            rows,
+            crate::db::setting(&conn, "ai_base_url", ""),
+            crate::db::setting(&conn, "ai_model", ""),
+            crate::db::setting(&conn, "group_window_secs", "300"),
+        )
+    };
+
+    let body = format!(
+        "<h1>Integrasi</h1>{}
+<h2>Tambah / ubah integrasi</h2>
+<form class='block' method='post' action='/integrations'>
+<p><label>Jenis <select name='type'><option value='prometheus'>Prometheus</option><option value='loki'>Loki</option><option value='alertmanager'>Alertmanager</option></select></label>
+<label>Nama <input name='name' required></label></p>
+<p><label>URL <input name='url' type='url' required placeholder='http://layanan:port'></label></p>
+<p><label>Kredensial (opsional, <code>user:pass</code> atau token — dikosongkan bila tidak diubah) <input name='credential'></label></p>
+<p><button>Simpan</button></p></form>
+<table><tr><th>Nama</th><th>Jenis</th><th>URL</th><th>Status</th><th>Aktif</th><th>Keterangan</th><th>Aksi</th></tr>{rows}</table>
+<h2>AI lokal (opsional)</h2>
+<form class='block' method='post' action='/integrations'>
+<input type='hidden' name='type' value='ai'>
+<p><label>URL Ollama / llama.cpp <input name='url' value='{}' placeholder='http://localhost:11434'></label></p>
+<p><label>Model <input name='name' value='{}' placeholder='llama3'></label></p>
+<p><label>Jendela pengelompokan alert (detik) <input name='window' value='{}'></label></p>
+<p><button>Simpan pengaturan</button></p></form>
+<p>Kredensial disimpan terenkripsi dan tidak ditampilkan kembali.</p>",
+        notices(&q),
+        esc(&ai_base),
+        esc(&ai_model),
+        esc(&window),
+    );
+    Html(page("Integrasi", Some(&u), &body)).into_response()
+}
+
+pub async fn integration_save(State(st): State<S>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if let Err(r) = admin_only(&u) {
+        return r;
+    }
+    let res = {
+        let conn = st.db.lock().unwrap();
+        if f(&form, "type") == "ai" {
+            crate::db::set_setting(&conn, "ai_base_url", f(&form, "url").trim().trim_end_matches('/'));
+            crate::db::set_setting(&conn, "ai_model", f(&form, "name").trim());
+            let w: i64 = f(&form, "window").parse().unwrap_or(300);
+            crate::db::set_setting(&conn, "group_window_secs", &w.clamp(60, 3600).to_string());
+            crate::security::audit(&conn, Some(u.id), "ubah konfigurasi", "AI lokal & pengaturan");
+            Ok(())
+        } else {
+            let cred = f(&form, "credential");
+            crate::integrations::upsert(
+                &conn,
+                &st.data_dir,
+                f(&form, "type"),
+                f(&form, "name"),
+                f(&form, "url"),
+                if cred.is_empty() { Some("") } else { Some(cred) },
+            )
+            .map(|_| {
+                crate::security::audit(&conn, Some(u.id), "ubah konfigurasi", &format!("integrasi {}", f(&form, "type")))
+            })
+        }
+    };
+    match res {
+        Ok(()) => Redirect::to("/integrations?msg=Tersimpan").into_response(),
+        Err(e) => Redirect::to(&format!("/integrations?err={}", enc(&e))).into_response(),
+    }
+}
+
+pub async fn integration_test(State(st): State<S>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if let Err(r) = admin_only(&u) {
+        return r;
+    }
+    let it = {
+        let conn = st.db.lock().unwrap();
+        crate::integrations::get(&conn, id)
+    };
+    match it {
+        Some(it) => {
+            let r = crate::integrations::test(&st.http, &st.data_dir, &it).await;
+            let (status, err) = match &r {
+                Ok(_) => ("ok", None),
+                Err(e) => ("bad", Some(e.clone())),
+            };
+            {
+                let conn = st.db.lock().unwrap();
+                conn.execute(
+                    "UPDATE integrations SET health_status=?2,last_check_at=?3,last_error=?4 WHERE id=?1",
+                    rusqlite::params![id, status, crate::db::now(), err],
+                )
+                .ok();
+                crate::security::audit(&conn, Some(u.id), "uji integrasi", &format!("integrasi #{id}"));
+            }
+            let msg = match r {
+                Ok(m) => enc(&m),
+                Err(e) => format!("err={}", enc(&e)),
+            };
+            let q = if msg.starts_with("err=") { msg } else { format!("msg={msg}") };
+            Redirect::to(&format!("/integrations?{q}")).into_response()
+        }
+        None => Redirect::to("/integrations?err=Integrasi%20tidak%20ditemukan").into_response(),
+    }
+}
+
+async fn toggle_integration(st: &S, u: &crate::security::User, id: i64, enabled: bool) -> Response {
+    {
+        let conn = st.db.lock().unwrap();
+        crate::integrations::set_enabled(&conn, id, enabled);
+        crate::security::audit(&conn, Some(u.id), "ubah konfigurasi", &format!("integrasi #{id} enable={enabled}"));
+    }
+    Redirect::to("/integrations?msg=Tersimpan").into_response()
+}
+
+pub async fn integration_enable(State(st): State<S>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if let Err(r) = admin_only(&u) {
+        return r;
+    }
+    toggle_integration(&st, &u, id, true).await
+}
+
+pub async fn integration_disable(State(st): State<S>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if let Err(r) = admin_only(&u) {
+        return r;
+    }
+    toggle_integration(&st, &u, id, false).await
+}
+
+// ---------- pengguna ----------
+
+pub async fn users_page(State(st): State<S>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if let Err(r) = admin_only(&u) {
+        return r;
+    }
+    let rows = {
+        let conn = st.db.lock().unwrap();
+        conn.prepare("SELECT username, role, created_at FROM users ORDER BY id")
+            .and_then(|mut s| {
+                s.query_map([], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?))
+                })
+                .map(|it| it.flatten().collect::<Vec<_>>())
+            })
+            .unwrap_or_default()
+    };
+    let mut table = String::from("<table><tr><th>Username</th><th>Peran</th><th>Dibuat</th></tr>");
+    for (name, role, at) in &rows {
+        table.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
+            esc(name),
+            esc(role),
+            esc(&fmt_ts(*at))
+        ));
+    }
+    table.push_str("</table>");
+    let body = format!(
+        "<h1>Pengguna</h1>{}
+<h2>Tambah pengguna</h2>
+<form class='block' method='post' action='/users'>
+<p><label>Username <input name='username' required minlength='3'></label>
+<label>Peran <select name='role'><option>operator</option><option>admin</option></select></label></p>
+<p><label>Password (min. 8 karakter) <input name='password' type='password' required minlength='8'></label> <button>Tambah</button></p></form>
+{table}",
+        notices(&q)
+    );
+    Html(page("Pengguna", Some(&u), &body)).into_response()
+}
+
+pub async fn user_create(State(st): State<S>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if let Err(r) = admin_only(&u) {
+        return r;
+    }
+    let res = (|| -> Result<(), String> {
+        let conn = st.db.lock().unwrap();
+        let username = f(&form, "username").trim();
+        let role = f(&form, "role");
+        if !crate::security::valid_username(username) {
+            Err("Username minimal 3 karakter (huruf, angka, titik, strip).".to_string())
+        } else if !crate::security::valid_password(f(&form, "password")) {
+            Err("Password harus 8-256 karakter.".to_string())
+        } else if !["admin", "operator"].contains(&role) {
+            Err("Peran tidak dikenal.".to_string())
+        } else {
+            conn.execute(
+                "INSERT INTO users(username,password_hash,role,created_at) VALUES(?1,?2,?3,?4)",
+                rusqlite::params![username, crate::security::hash_password(f(&form, "password")), role, crate::db::now()],
+            )
+            .map_err(|e| {
+                if e.to_string().contains("UNIQUE") {
+                    "Username sudah dipakai.".to_string()
+                } else {
+                    e.to_string()
+                }
+            })?;
+            crate::security::audit(&conn, Some(u.id), "buat pengguna", username);
+            Ok(())
+        }
+    })();
+    match res {
+        Ok(()) => Redirect::to("/users?msg=Pengguna%20ditambahkan").into_response(),
+        Err(e) => Redirect::to(&format!("/users?err={}", enc(&e))).into_response(),
+    }
+}
+
+// ---------- webhook ----------
+
+pub async fn webhook_alertmanager(
+    State(st): State<S>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let token_expected = {
+        let conn = st.db.lock().unwrap();
+        crate::db::setting(&conn, "webhook_token", "")
+    };
+    if !token_expected.is_empty() {
+        let got = headers
+            .get("x-titen-token")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if got != token_expected {
+            return (StatusCode::FORBIDDEN, "token webhook tidak valid").into_response();
+        }
+    }
+    let payload: crate::alerts::WebhookPayload = match serde_json::from_str(&body) {
+        Ok(p) => p,
+        Err(_) => {
+            return (StatusCode::BAD_REQUEST, "payload alert tidak valid").into_response();
+        }
+    };
+    let conn = st.db.lock().unwrap();
+    match crate::alerts::ingest(&conn, &payload) {
+        Ok(incidents) => {
+            crate::security::audit(&conn, None, "webhook alert", &format!("{} alert", payload.alerts.len()));
+            Json(serde_json::json!({"status": "ok", "insiden_dibuat": incidents})).into_response()
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, esc(&e)).into_response(),
+    }
+}

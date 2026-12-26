@@ -1,0 +1,14 @@
+# repo ini hanya source code — dokumen openspec & tooling AI tidak masuk
+/target
+/openspec
+/.claude
+/.codex
+/.opencode
+/.agents
+/PRD.md
+/README.md
+/skills-lock.json
+/data
+*.db
+*.db-*
+key.bin
