@@ -1,8 +1,17 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="chips"><a class="chip{% if filter == "semua" %} active{% endif %}" href="/alerts?f=semua">Semua ({{ n_all }})</a><a class="chip{% if filter == "belum" %} active{% endif %}" href="/alerts?f=belum">Belum ditangani ({{ n_belum }})</a><a class="chip{% if filter == "kritis" %} active{% endif %}" href="/alerts?f=kritis">Kritis ({{ n_kritis }})</a><a class="chip{% if filter == "selesai" %} active{% endif %}" href="/alerts?f=selesai">Sudah ditangani ({{ n_selesai }})</a></div>
-<table><tr><th>Alert</th><th>Severity</th><th>Status</th><th>Diterima</th><th>Aksi</th></tr>
+<div class="chips"><a class="chip{% if filter == "semua" %} active{% endif %}" href="/alerts?f=semua&q={{ p.q_enc }}">Semua ({{ n_all }})</a><a class="chip{% if filter == "belum" %} active{% endif %}" href="/alerts?f=belum&q={{ p.q_enc }}">Belum ditangani ({{ n_belum }})</a><a class="chip{% if filter == "kritis" %} active{% endif %}" href="/alerts?f=kritis&q={{ p.q_enc }}">Kritis ({{ n_kritis }})</a><a class="chip{% if filter == "selesai" %} active{% endif %}" href="/alerts?f=selesai&q={{ p.q_enc }}">Sudah ditangani ({{ n_selesai }})</a></div>
+<form class="inline" method="get" action="/alerts">
+<input type="hidden" name="f" value="{{ filter }}">
+<input name="q" value="{{ p.q }}" placeholder="Cari alert (nama / labels)">
+<button>Cari</button>
+{% if !p.q.is_empty() %}<a class="chip" href="/alerts?f={{ filter }}">Hapus pencarian</a>{% endif %}
+</form>
+<p class="dim">{{ p.start }}–{{ p.end }} dari {{ p.total }} alert</p>
+<table><tr><th>Alert</th><th>Severity</th><th>Status</th><th>Diterima ({{ p.tz }})</th><th>Aksi</th></tr>
 {% for row in rows %}<tr><td><b>{{ row.name }}</b>{% if !row.meta.is_empty() %}<div class="sub">{{ row.meta }}</div>{% endif %}<details><summary>labels</summary><code>{{ row.labels }}</code></details></td><td>{% if row.severity == "critical" %}<span class="badge bad">critical</span>{% else %}{% if row.severity == "warning" %}<span class="badge warn">warning</span>{% else %}<span class="badge info">info</span>{% endif %}{% endif %}</td><td>{% if row.status == "firing" %}<span class="badge bad">firing</span>{% else %}<span class="badge ok">resolved</span>{% endif %}{% if row.acked %} <span class="badge ok">ditangani</span>{% else %} <span class="badge warn">belum ditangani</span>{% endif %}</td><td>{{ row.received }}</td><td>{% if !row.acked %}<form class="inline" method="post" action="/alerts/{{ row.id }}/ack"><button>Acknowledge</button></form>{% endif %}{% if let Some(inc) = row.inc_id %} <a class="chip" href="/incidents/{{ inc }}">Buka insiden #{{ inc }}</a>{% endif %}</td></tr>{% endfor %}
 {% if rows.is_empty() %}<tr><td colspan="5">Tidak ada alert pada filter ini. Alert dari Alertmanager akan muncul di sini.</td></tr>{% endif %}
 </table>
+<p>{% if p.has_prev %}<a class="chip" href="/alerts?f={{ filter }}&q={{ p.q_enc }}&page={{ p.page - 1 }}">Sebelumnya</a>{% endif %} {% if p.has_next %}<a class="chip" href="/alerts?f={{ filter }}&q={{ p.q_enc }}&page={{ p.page + 1 }}">Berikutnya</a>{% endif %}</p>
+<script>setInterval(function(){if(document.visibilityState==='visible')location.reload()},30000)</script>
 {% endblock %}

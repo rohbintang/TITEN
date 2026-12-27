@@ -23,6 +23,11 @@ async fn main() {
     std::fs::create_dir_all(&data_dir).expect("buat direktori data");
     security::ensure_key(std::path::Path::new(&data_dir)).expect("buat key file");
     let conn = db::open(std::path::Path::new(&data_dir)).expect("buka database");
+    // token webhook dibuat acak sekali saat startup bila belum ada (32 hex)
+    if db::setting(&conn, "webhook_token", "").is_empty() {
+        db::set_setting(&conn, "webhook_token", &security::hex(&security::rand_bytes(16)));
+    }
+    web::init_tz(db::setting(&conn, "tz_offset_hours", "7").parse().unwrap_or(7));
 
     let state = Arc::new(AppState {
         db: Mutex::new(conn),
@@ -49,6 +54,7 @@ async fn main() {
         .route("/integrations/{id}/test", post(web::integration_test))
         .route("/integrations/{id}/enable", post(web::integration_enable))
         .route("/integrations/{id}/disable", post(web::integration_disable))
+        .route("/integrations/uji-webhook", post(web::integration_uji_webhook))
         .route("/users", get(web::users_page).post(web::user_create))
         .route("/webhook/alertmanager", post(web::webhook_alertmanager))
         .route("/static/app.css", get(web::app_css))

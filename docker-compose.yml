@@ -1,0 +1,11 @@
+services:
+  titen:
+    build: .
+    ports:
+      - "8800:8800"
+    volumes:
+      - titen-data:/data
+    restart: unless-stopped
+
+volumes:
+  titen-data:

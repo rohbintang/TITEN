@@ -4,8 +4,6 @@ use std::collections::BTreeMap;
 #[derive(serde::Deserialize)]
 pub struct WebhookPayload {
     #[serde(default)]
-    pub status: Option<String>,
-    #[serde(default)]
     pub alerts: Vec<WebhookAlert>,
 }
 
@@ -270,7 +268,6 @@ mod tests {
     fn dedup_grouping_dan_insiden_kritis() {
         let c = mem();
         let p1 = WebhookPayload {
-            status: Some("firing".into()),
             alerts: vec![mk("HighCPU", "web1", "warning")],
         };
         let inc1 = ingest(&c, &p1).unwrap();
@@ -282,7 +279,6 @@ mod tests {
         assert_eq!(n, 1, "alert identik harus terdedup");
 
         let p2 = WebhookPayload {
-            status: Some("firing".into()),
             alerts: vec![mk("DiskFull", "web1", "critical")],
         };
         let inc2 = ingest(&c, &p2).unwrap();
@@ -304,7 +300,9 @@ mod tests {
     #[test]
     fn waktu_rfc3339_roundtrip() {
         let t = parse_rfc3339("2026-12-26T10:00:00Z").unwrap();
-        assert_eq!(crate::web::fmt_ts(t), "2026-12-26 17:00 WIB");
+        assert_eq!(crate::web::fmt_ts(t), "2026-12-26 17:00 WIB"); // default tz 7 = hasil lama
+        assert_eq!(crate::web::fmt_ts_offset(t, 0), "2026-12-26 10:00 UTC+0");
+        assert_eq!(crate::web::fmt_ts_offset(t, -5), "2026-12-26 05:00 UTC-5");
         assert_eq!(
             parse_rfc3339("2026-12-26T10:00:00.123456789Z"),
             Some(t),

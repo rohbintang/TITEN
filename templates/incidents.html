@@ -4,8 +4,15 @@
 <form method="post" action="/incidents">
 <p><label>Judul <input name="title" required></label> <label>Severity <select name="severity"><option>warning</option><option>critical</option><option>info</option></select></label></p>
 <p><label>Catatan awal (opsional) <input name="note"></label> <button>Buat insiden</button></p></form></details>
-<table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Mulai</th><th>Penanggung jawab</th></tr>
+<form class="inline" method="get" action="/incidents">
+<input name="q" value="{{ p.q }}" placeholder="Cari judul insiden">
+<button>Cari</button>
+{% if !p.q.is_empty() %}<a class="chip" href="/incidents">Hapus pencarian</a>{% endif %}
+</form>
+<p class="dim">{{ p.start }}–{{ p.end }} dari {{ p.total }} insiden</p>
+<table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Mulai ({{ p.tz }})</th><th>Penanggung jawab</th></tr>
 {% for i in rows %}<tr><td><a href="/incidents/{{ i.id }}">{{ i.title }}</a></td><td><span class="badge info">{{ i.status }}</span></td><td><span class="badge {% if i.severity == "critical" %}bad{% else %}{% if i.severity == "warning" %}warn{% else %}info{% endif %}{% endif %}">{{ i.severity }}</span></td><td>{{ i.started }}</td><td>{{ i.assignee }}</td></tr>{% endfor %}
 {% if rows.is_empty() %}<tr><td colspan="5">Belum ada insiden.</td></tr>{% endif %}
 </table>
+<p>{% if p.has_prev %}<a class="chip" href="/incidents?q={{ p.q_enc }}&page={{ p.page - 1 }}">Sebelumnya</a>{% endif %} {% if p.has_next %}<a class="chip" href="/incidents?q={{ p.q_enc }}&page={{ p.page + 1 }}">Berikutnya</a>{% endif %}</p>
 {% endblock %}

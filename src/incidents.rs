@@ -17,7 +17,6 @@ pub struct Incident {
 
 #[derive(Debug, Clone)]
 pub struct Event {
-    pub id: i64,
     pub kind: String,
     pub occurred_at: i64,
     pub summary: String,
@@ -51,6 +50,42 @@ pub fn list(conn: &Connection) -> Vec<Incident> {
         .unwrap_or_default()
 }
 
+/// Cari insiden (judul LIKE, wildcard di-escape) + pagination: (baris, total).
+pub fn search_page(conn: &Connection, q: &str, limit: i64, offset: i64) -> (Vec<Incident>, i64) {
+    let (w, like) = if q.trim().is_empty() {
+        (String::new(), None)
+    } else {
+        (
+            "WHERE i.title LIKE ?1 ESCAPE '\\'".to_string(),
+            Some(format!("%{}%", crate::db::like_escape(q.trim()))),
+        )
+    };
+    let total: i64 = {
+        let sql = format!("SELECT COUNT(*) FROM incidents i {w}");
+        match &like {
+            Some(l) => conn.query_row(&sql, params![l], |r| r.get(0)),
+            None => conn.query_row(&sql, [], |r| r.get(0)),
+        }
+        .unwrap_or(0)
+    };
+    let rows = {
+        let sql = format!(
+            "SELECT {COLS} {JOIN} {w} ORDER BY i.created_at DESC LIMIT {limit} OFFSET {offset}"
+        );
+        match conn.prepare(&sql) {
+            Ok(mut s) => {
+                let r = match &like {
+                    Some(l) => s.query_map(params![l], row_inc),
+                    None => s.query_map([], row_inc),
+                };
+                r.map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default()
+            }
+            Err(_) => Vec::new(),
+        }
+    };
+    (rows, total)
+}
+
 pub fn get(conn: &Connection, id: i64) -> Option<Incident> {
     conn.query_row(
         &format!("SELECT {COLS} {JOIN} WHERE i.id=?1"),
@@ -65,7 +100,6 @@ pub fn events(conn: &Connection, id: i64) -> Vec<Event> {
         .and_then(|mut s| {
             s.query_map([id], |row| {
                 Ok(Event {
-                    id: row.get(0)?,
                     kind: row.get(1)?,
                     occurred_at: row.get(2)?,
                     summary: row.get(3)?,

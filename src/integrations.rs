@@ -169,7 +169,32 @@ pub async fn test(
         .await
         .map_err(|e| format!("tidak dapat dihubungi: {e}"))?;
     if resp.status().is_success() {
-        Ok("Koneksi berhasil".into())
+        if it.kind != "prometheus" {
+            return Ok("Koneksi berhasil".into());
+        }
+        // bukti data, bukan sekadar ping: query instan `up`
+        let qurl = format!("{}/api/v1/query", it.url);
+        let qresp = authed(client.get(&qurl).query(&[("query", "up")]), cred.as_deref())
+            .timeout(std::time::Duration::from_secs(8))
+            .send()
+            .await
+            .map_err(|e| format!("metrik tidak dapat diambil: {e}"))?;
+        if !qresp.status().is_success() {
+            return Err(format!(
+                "query metrik menjawab status {} — periksa Prometheus",
+                qresp.status()
+            ));
+        }
+        let v: serde_json::Value = qresp
+            .json()
+            .await
+            .map_err(|e| format!("jawaban Prometheus tidak valid ({e})"))?;
+        let n = v["data"]["result"].as_array().map(|a| a.len()).unwrap_or(0);
+        return Ok(if n > 0 {
+            format!("Terhubung — {n} sampel metrik terbaru diterima")
+        } else {
+            "Terhubung tapi 0 sampel — periksa target Prometheus".into()
+        });
     } else {
         Err(format!(
             "layanan menjawab status {} — periksa URL dan status layanan",

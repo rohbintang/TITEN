@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
-{% if let Some(m) = msg %}<p class="msg">{{ m }}</p>{% endif %}{% if let Some(e) = err %}<p class="err">{{ e }}</p>{% endif %}
+{% if let Some(m) = msg %}<p class="msg">{{ m }}{% if uji_link %} — <a href="/alerts">lihat alert</a>{% endif %}</p>{% endif %}{% if let Some(e) = err %}<p class="err">{{ e }}</p>{% endif %}
 <h2>Alur data</h2>
 <p class="dim">TITEN adalah lapisan intelijen di atas monitoring yang sudah ada — bukan pengganti:</p>
 <ul class="dim">
@@ -24,16 +24,40 @@
 </section>{% endfor %}
 <section class="panel">
 <h2>Webhook Alertmanager</h2>
-<p class="dim">Salin ke <code>alertmanager.yml</code> agar alert masuk ke TITEN.</p>
-<pre>receivers:
+<p class="dim">Salin ke <code>alertmanager.yml</code> agar alert masuk ke TITEN. Token wajib disertakan — tanpa token yang benar, webhook menolak dengan 401.</p>
+<pre id="yaml-webhook">receivers:
   - name: 'titen'
     webhook_configs:
-      - url: '{{ host }}/webhook/alertmanager'
+      - url: '{{ host }}/webhook/alertmanager?token={{ webhook_token }}'
 
 route:
   receiver: 'titen'</pre>
+<p><button type="button" id="salin-yaml">Salin</button>
+<form class="inline" method="post" action="/integrations/uji-webhook"><button>Kirim alert uji</button></form>
+<a class="chip" href="/alerts">Lihat alert masuk</a></p>
+<p class="sub">Token webhook: <code>{{ webhook_token }}</code> — rahasia, jangan dibagikan.</p>
 </section>
 </div>
+<script>
+(function () {
+  var b = document.getElementById('salin-yaml');
+  if (!b) return;
+  var done = function () { b.textContent = 'Tersalin'; setTimeout(function () { b.textContent = 'Salin'; }, 2000); };
+  var fallback = function () {
+    var pre = document.getElementById('yaml-webhook');
+    var r = document.createRange(); r.selectNodeContents(pre);
+    var s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+    try { document.execCommand('copy'); } catch (e) {}
+    done();
+  };
+  b.addEventListener('click', function () {
+    var t = document.getElementById('yaml-webhook').textContent;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(t).then(done, fallback);
+    } else { fallback(); }
+  });
+})();
+</script>
 {% if rows.is_empty() %}<p class="dim">Belum ada sumber data. Mulai dari Alertmanager webhook di atas, lalu Prometheus untuk metrik.</p>{% endif %}
 <details class="block"><summary><b>Tambah / ubah integrasi</b></summary>
 <form method="post" action="/integrations">

@@ -113,6 +113,19 @@ CREATE INDEX IF NOT EXISTS idx_groups_incident ON alert_groups(incident_id);
 CREATE INDEX IF NOT EXISTS idx_incidents_created ON incidents(created_at);
 "#;
 
+/// Escape wildcard LIKE (\ % _) supaya pencarian pengguna tidak jadi pola tak sengaja.
+/// Dipasangkan dengan klausa `LIKE ? ESCAPE '\'`.
+pub fn like_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn setting(conn: &Connection, key: &str, default: &str) -> String {
     conn.query_row("SELECT value FROM settings WHERE key=?1", [key], |r| r.get(0))
         .unwrap_or_else(|_| default.to_string())

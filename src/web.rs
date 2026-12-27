@@ -18,9 +18,37 @@ pub fn esc(s: &str) -> String {
         .replace('"', "\x26quot;")
 }
 
-/// Epoch detik → "YYYY-MM-DD HH:MM:SS WIB" (tanpa dependency tanggal).
+/// Zona waktu tampilan: offset jam dari UTC (default 7 = WIB), dibaca sekali saat startup.
+static TZ_OFFSET_HOURS: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
+pub fn init_tz(offset_hours: i64) {
+    TZ_OFFSET_HOURS.set(offset_hours.clamp(-12, 14)).ok();
+}
+
+fn tz_off() -> i64 {
+    *TZ_OFFSET_HOURS.get().unwrap_or(&7)
+}
+
+/// Label zona waktu panjang, mis. "WIB (UTC+7)" atau "UTC+0".
+pub fn tz_label() -> String {
+    let off = tz_off();
+    if off == 7 {
+        "WIB (UTC+7)".into()
+    } else if off >= 0 {
+        format!("UTC+{off}")
+    } else {
+        format!("UTC{off}")
+    }
+}
+
+/// Epoch detik → "YYYY-MM-DD HH:MM <zona>" (tanpa dependency tanggal).
 pub fn fmt_ts(secs: i64) -> String {
-    let secs = secs + 7 * 3600; // WIB = UTC+7
+    fmt_ts_offset(secs, tz_off())
+}
+
+/// Sama seperti fmt_ts dengan offset eksplisit — agar dapat diuji tanpa OnceLock.
+pub fn fmt_ts_offset(secs: i64, off: i64) -> String {
+    let secs = secs + off * 3600;
     let days = secs.div_euclid(86400);
     let rem = secs.rem_euclid(86400);
     let (h, mi, _s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
@@ -34,14 +62,23 @@ pub fn fmt_ts(secs: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = if m <= 2 { y + 1 } else { y };
-    format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02} WIB")
+    let zone = if off == 7 {
+        "WIB".to_string()
+    } else if off >= 0 {
+        format!("UTC+{off}")
+    } else {
+        format!("UTC{off}")
+    };
+    format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02} {zone}")
 }
 
+/// Persen-encoding byte UTF-8 untuk query string (aman untuk teks non-ASCII).
 fn enc(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
-            _ => format!("%{:02X}", c as u8),
+    s.as_bytes()
+        .iter()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (*b as char).to_string(),
+            _ => format!("%{b:02X}"),
         })
         .collect()
 }
@@ -604,84 +641,125 @@ pub async fn alerts_page(
     };
     // filter triage: semua / belum ditangani / kritis / sudah ditangani
     let filter = q.get("f").map(|s| s.as_str()).unwrap_or("semua");
-    let where_sql = match filter {
-        "belum" => "WHERE a.status='firing' AND a.acknowledged_at IS NULL",
-        "kritis" => "WHERE a.severity='critical'",
-        "selesai" => "WHERE a.acknowledged_at IS NOT NULL",
-        _ => "",
+    let filter_conds: Vec<&str> = match filter {
+        "belum" => vec!["a.status='firing' AND a.acknowledged_at IS NULL"],
+        "kritis" => vec!["a.severity='critical'"],
+        "selesai" => vec!["a.acknowledged_at IS NOT NULL"],
+        _ => vec![],
     };
-    let rows = {
+    let search = q.get("q").map(|s| s.trim().to_string()).unwrap_or_default();
+    let like = format!("%{}%", crate::db::like_escape(&search));
+    let searching = !search.is_empty();
+    let page: i64 = q.get("page").and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+    let offset = (page - 1) * PAGE_SIZE;
+    {
         let conn = st.db.lock().unwrap();
-        conn.prepare(&format!(
-            "SELECT a.id,a.alertname,a.severity,a.labels_json,a.status,a.received_at,a.acknowledged_at,g.incident_id
-             FROM alerts a LEFT JOIN alert_groups g ON a.group_id=g.id {where_sql}
-             ORDER BY a.id DESC LIMIT 200"
-        ))
-        .and_then(|mut s| {
-            s.query_map([], |r| {
-                Ok((
-                    r.get::<_, i64>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                    r.get::<_, i64>(5)?,
-                    r.get::<_, Option<i64>>(6)?,
-                    r.get::<_, Option<i64>>(7)?,
-                ))
-            })
-            .map(|it| it.flatten().collect::<Vec<_>>())
-        })
-        .unwrap_or_default()
-    };
-    // jumlah per filter = ringkasan triage sekilas
-    let counts = {
-        let conn = st.db.lock().unwrap();
-        let cnt = |cond: &str| -> i64 {
-            conn.query_row(&format!("SELECT COUNT(*) FROM alerts a {cond}"), [], |r| r.get(0))
-                .unwrap_or(0)
-        };
-        [
-            cnt(""),
-            cnt("WHERE a.status='firing' AND a.acknowledged_at IS NULL"),
-            cnt("WHERE a.severity='critical'"),
-            cnt("WHERE a.acknowledged_at IS NOT NULL"),
-        ]
-    };
-    let alerts_rows: Vec<AlertRow> = rows
-        .iter()
-        .map(|(id, name, sev, labels, status, received, ack, inc_id)| {
-            let meta: Vec<String> = {
-                let v: serde_json::Value = serde_json::from_str(labels).unwrap_or_default();
-                ["instance", "job", "container", "pod"]
-                    .iter()
-                    .filter_map(|k| v[*k].as_str().map(|s| s.to_string()))
-                    .collect()
-            };
-            AlertRow {
-                id: *id,
-                name: name.clone(),
-                severity: sev.clone(),
-                labels: labels.clone(),
-                status: status.clone(),
-                received: fmt_ts(*received),
-                acked: ack.is_some(),
-                inc_id: *inc_id,
-                meta: meta.join(" · "),
+        // jumlah total sesuai filter+pencarian untuk info pagination
+        let cnt = |conds: &[&str]| -> i64 {
+            let mut all: Vec<String> = conds.iter().map(|s| s.to_string()).collect();
+            if searching {
+                all.push(SEARCH_COND.to_string());
             }
+            let w = if all.is_empty() {
+                String::new()
+            } else {
+                format!("WHERE {}", all.join(" AND "))
+            };
+            let sql = format!("SELECT COUNT(*) FROM alerts a {w}");
+            if searching {
+                conn.query_row(&sql, rusqlite::params![like], |r| r.get(0))
+            } else {
+                conn.query_row(&sql, [], |r| r.get(0))
+            }
+            .unwrap_or(0)
+        };
+        let total = cnt(&filter_conds);
+        let where_sql = if filter_conds.is_empty() && !searching {
+            String::new()
+        } else {
+            let mut all = filter_conds.clone();
+            if searching {
+                all.push(SEARCH_COND);
+            }
+            format!("WHERE {}", all.join(" AND "))
+        };
+        let rows = {
+            let sql = format!(
+                "SELECT a.id,a.alertname,a.severity,a.labels_json,a.status,a.received_at,a.acknowledged_at,g.incident_id
+                 FROM alerts a LEFT JOIN alert_groups g ON a.group_id=g.id {where_sql}
+                 ORDER BY a.id DESC LIMIT {PAGE_SIZE} OFFSET {offset}"
+            );
+            match conn.prepare(&sql) {
+                Ok(mut s) => {
+                    let r = if searching {
+                        s.query_map(rusqlite::params![like], alert_row)
+                    } else {
+                        s.query_map([], alert_row)
+                    };
+                    r.map(|it| it.flatten().collect::<Vec<_>>()).unwrap_or_default()
+                }
+                Err(_) => Vec::new(),
+            }
+        };
+        // jumlah per filter = ringkasan triage sekilas (ikut pencarian)
+        let counts = [
+            cnt(&[]),
+            cnt(&["a.status='firing' AND a.acknowledged_at IS NULL"]),
+            cnt(&["a.severity='critical'"]),
+            cnt(&["a.acknowledged_at IS NOT NULL"]),
+        ];
+        let alerts_rows: Vec<AlertRow> = rows
+            .iter()
+            .map(|(id, name, sev, labels, status, received, ack, inc_id)| {
+                let meta: Vec<String> = {
+                    let v: serde_json::Value = serde_json::from_str(labels).unwrap_or_default();
+                    ["instance", "job", "container", "pod"]
+                        .iter()
+                        .filter_map(|k| v[*k].as_str().map(|s| s.to_string()))
+                        .collect()
+                };
+                AlertRow {
+                    id: *id,
+                    name: name.clone(),
+                    severity: sev.clone(),
+                    labels: labels.clone(),
+                    status: status.clone(),
+                    received: fmt_ts(*received),
+                    acked: ack.is_some(),
+                    inc_id: *inc_id,
+                    meta: meta.join(" · "),
+                }
+            })
+            .collect();
+        render(AlertsTpl {
+            title: "Alert".into(),
+            user: u.clone(),
+            active: "alerts".into(),
+            filter: filter.to_string(),
+            n_all: counts[0],
+            n_belum: counts[1],
+            n_kritis: counts[2],
+            n_selesai: counts[3],
+            rows: alerts_rows,
+            p: Pager::new(&search, page, rows.len(), total),
         })
-        .collect();
-    render(AlertsTpl {
-        title: "Alert".into(),
-        user: u.clone(),
-        active: "alerts".into(),
-        filter: filter.to_string(),
-        n_all: counts[0],
-        n_belum: counts[1],
-        n_kritis: counts[2],
-        n_selesai: counts[3],
-        rows: alerts_rows,
-    })
+    }
+}
+
+const PAGE_SIZE: i64 = 25;
+const SEARCH_COND: &str = "(a.alertname LIKE ?1 ESCAPE '\\' OR a.labels_json LIKE ?1 ESCAPE '\\')";
+
+fn alert_row(r: &rusqlite::Row) -> rusqlite::Result<(i64, String, String, String, String, i64, Option<i64>, Option<i64>)> {
+    Ok((
+        r.get(0)?,
+        r.get(1)?,
+        r.get(2)?,
+        r.get(3)?,
+        r.get(4)?,
+        r.get(5)?,
+        r.get(6)?,
+        r.get(7)?,
+    ))
 }
 
 pub async fn alert_ack(State(st): State<S>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
@@ -703,20 +781,27 @@ pub async fn alert_ack(State(st): State<S>, headers: HeaderMap, Path(id): Path<i
 
 // ---------- insiden ----------
 
-pub async fn incidents_page(State(st): State<S>, headers: HeaderMap) -> Response {
+pub async fn incidents_page(
+    State(st): State<S>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
     let u = match user_or_login(&st, &headers) {
         Ok(u) => u,
         Err(r) => return r,
     };
-    let rows = {
+    let search = q.get("q").map(|s| s.trim().to_string()).unwrap_or_default();
+    let page: i64 = q.get("page").and_then(|s| s.parse().ok()).unwrap_or(1).max(1);
+    let (rows, total) = {
         let conn = st.db.lock().unwrap();
-        crate::incidents::list(&conn)
+        crate::incidents::search_page(&conn, &search, PAGE_SIZE, (page - 1) * PAGE_SIZE)
     };
     render(IncidentsTpl {
         title: "Insiden".into(),
         user: u.clone(),
         active: "incidents".into(),
         rows: rows.iter().map(IncidentRow::from).collect(),
+        p: Pager::new(&search, page, rows.len(), total),
     })
 }
 
@@ -1123,7 +1208,7 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
     if let Err(r) = admin_only(&u) {
         return r;
     }
-    let (rows, ai_base, ai_model, ai_mode, window) = {
+    let (rows, ai_base, ai_model, ai_mode, window, webhook_token) = {
         let conn = st.db.lock().unwrap();
         let rows: Vec<IntegrationRow> =
             crate::integrations::list(&conn).iter().map(IntegrationRow::from).collect();
@@ -1133,6 +1218,7 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
             crate::db::setting(&conn, "ai_model", ""),
             crate::db::setting(&conn, "ai_mode", "lokal"),
             crate::db::setting(&conn, "group_window_secs", "300"),
+            crate::db::setting(&conn, "webhook_token", ""),
         )
     };
     let host = host_of(&headers);
@@ -1142,12 +1228,14 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
         active: "integrations".into(),
         msg: q.get("msg").cloned(),
         err: q.get("err").cloned(),
+        uji_link: q.get("uji").map(|s| s == "1").unwrap_or(false),
         host,
         rows,
         ai_base,
         ai_model,
         ai_mode,
         window,
+        webhook_token,
     })
 }
 
@@ -1273,6 +1361,51 @@ pub async fn integration_disable(State(st): State<S>, headers: HeaderMap, Path(i
     toggle_integration(&st, &u, id, false).await
 }
 
+/// Tes aliran end-to-end: panggil handler webhook secara internal dengan alert sintetis.
+pub async fn integration_uji_webhook(State(st): State<S>, headers: HeaderMap) -> Response {
+    let u = match user_or_login(&st, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if let Err(r) = admin_only(&u) {
+        return r;
+    }
+    let token = {
+        let conn = st.db.lock().unwrap();
+        crate::db::setting(&conn, "webhook_token", "")
+    };
+    let payload = serde_json::json!({
+        "status": "firing",
+        "alerts": [{
+            "status": "firing",
+            "labels": {"alertname": "TITENUji", "severity": "warning", "instance": "uji"},
+            "annotations": {"summary": "Alert uji dari tombol uji aliran di halaman Integrasi"}
+        }]
+    })
+    .to_string();
+    let mut h = HeaderMap::new();
+    h.insert(
+        "x-titen-token",
+        axum::http::HeaderValue::from_str(&token).unwrap_or_else(|_| axum::http::HeaderValue::from_static("")),
+    );
+    let resp = webhook_alertmanager(State(st.clone()), h, Query(HashMap::new()), payload).await;
+    let ok = resp.status().is_success();
+    {
+        let conn = st.db.lock().unwrap();
+        crate::security::audit(
+            &conn,
+            Some(u.id),
+            "uji aliran webhook",
+            if ok { "alert uji tercatat" } else { "gagal" },
+        );
+    }
+    if ok {
+        Redirect::to("/integrations?msg=Alert%20uji%20tercatat&uji=1").into_response()
+    } else {
+        Redirect::to("/integrations?err=Kirim%20alert%20uji%20gagal").into_response()
+    }
+}
+
 // ---------- pengguna ----------
 
 pub async fn users_page(State(st): State<S>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
@@ -1356,20 +1489,25 @@ pub async fn user_create(State(st): State<S>, headers: HeaderMap, Form(form): Fo
 pub async fn webhook_alertmanager(
     State(st): State<S>,
     headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
     body: String,
 ) -> Response {
     let token_expected = {
         let conn = st.db.lock().unwrap();
         crate::db::setting(&conn, "webhook_token", "")
     };
-    if !token_expected.is_empty() {
-        let got = headers
-            .get("x-titen-token")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        if got != token_expected {
-            return (StatusCode::FORBIDDEN, "token webhook tidak valid").into_response();
-        }
+    let got = q
+        .get("token")
+        .map(|s| s.as_str())
+        .or_else(|| {
+            headers
+                .get("x-titen-token")
+                .and_then(|v| v.to_str().ok())
+        })
+        .unwrap_or("");
+    // token selalu wajib (dibuat saat startup); salah/kosong → 401
+    if token_expected.is_empty() || got != token_expected {
+        return (StatusCode::UNAUTHORIZED, "token webhook tidak valid").into_response();
     }
     let payload: crate::alerts::WebhookPayload = match serde_json::from_str(&body) {
         Ok(p) => p,
@@ -1488,6 +1626,38 @@ struct UserRow {
     created: String,
 }
 
+/// Data pagination + pencarian tabel (/alerts, /incidents).
+struct Pager {
+    q: String,     // nilai pencarian untuk input form
+    q_enc: String, // untuk tautan (query string)
+    page: i64,
+    start: i64,
+    end: i64,
+    total: i64,
+    has_prev: bool,
+    has_next: bool,
+    tz: String,
+}
+
+impl Pager {
+    fn new(q: &str, page: i64, shown: usize, total: i64) -> Self {
+        let page = page.max(1);
+        let offset = (page - 1) * PAGE_SIZE;
+        let end = (offset + shown as i64).min(total);
+        Pager {
+            q: q.to_string(),
+            q_enc: enc(q),
+            page,
+            start: if total == 0 { 0 } else { offset + 1 },
+            end,
+            total,
+            has_prev: page > 1,
+            has_next: end < total,
+            tz: tz_label(),
+        }
+    }
+}
+
 struct UserOpt {
     id: i64,
     name: String,
@@ -1582,6 +1752,7 @@ struct AlertsTpl {
     n_kritis: i64,
     n_selesai: i64,
     rows: Vec<AlertRow>,
+    p: Pager,
 }
 
 #[derive(Template)]
@@ -1591,6 +1762,7 @@ struct IncidentsTpl {
     user: crate::security::User,
     active: String,
     rows: Vec<IncidentRow>,
+    p: Pager,
 }
 
 #[derive(Template)]
@@ -1632,12 +1804,14 @@ struct IntegrationsTpl {
     active: String,
     msg: Option<String>,
     err: Option<String>,
+    uji_link: bool,
     host: String,
     rows: Vec<IntegrationRow>,
     ai_base: String,
     ai_model: String,
     ai_mode: String,
     window: String,
+    webhook_token: String,
 }
 
 #[derive(Template)]
@@ -1649,4 +1823,45 @@ struct UsersTpl {
     msg: Option<String>,
     err: Option<String>,
     rows: Vec<UserRow>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::StatusCode;
+
+    #[tokio::test]
+    async fn webhook_tanpa_token_401_dengan_token_200() {
+        let dir = std::env::temp_dir().join(format!("titen-webhook-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::security::ensure_key(&dir).unwrap();
+        let conn = crate::db::open(&dir).unwrap();
+        crate::db::set_setting(&conn, "webhook_token", "tokenuji123");
+        let st: S = std::sync::Arc::new(AppState {
+            db: std::sync::Mutex::new(conn),
+            http: reqwest::Client::new(),
+            data_dir: dir.clone(),
+        });
+        let body = r#"{"alerts":[{"status":"firing","labels":{"alertname":"TITENUji","severity":"warning","instance":"uji"}}]}"#.to_string();
+
+        // tanpa token → 401
+        let r = webhook_alertmanager(State(st.clone()), HeaderMap::new(), Query(HashMap::new()), body.clone()).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        // token salah → 401
+        let mut q = HashMap::new();
+        q.insert("token".to_string(), "salah".to_string());
+        let r = webhook_alertmanager(State(st.clone()), HeaderMap::new(), Query(q), body.clone()).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+        // token benar via query ?token= → 200
+        let mut q = HashMap::new();
+        q.insert("token".to_string(), "tokenuji123".to_string());
+        let r = webhook_alertmanager(State(st.clone()), HeaderMap::new(), Query(q), body.clone()).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        // token benar via header X-TITEN-Token → 200
+        let mut h = HeaderMap::new();
+        h.insert("x-titen-token", axum::http::HeaderValue::from_static("tokenuji123"));
+        let r = webhook_alertmanager(State(st.clone()), h, Query(HashMap::new()), body).await;
+        assert_eq!(r.status(), StatusCode::OK);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
