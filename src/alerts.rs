@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn waktu_rfc3339_roundtrip() {
         let t = parse_rfc3339("2026-12-26T10:00:00Z").unwrap();
-        assert_eq!(crate::web::fmt_ts(t), "2026-12-26 10:00:00 UTC");
+        assert_eq!(crate::web::fmt_ts(t), "2026-12-26 17:00:00 WIB");
         assert_eq!(
             parse_rfc3339("2026-12-26T10:00:00.123456789Z"),
             Some(t),
