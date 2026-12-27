@@ -47,39 +47,144 @@ fn f<'a>(m: &'a HashMap<String, String>, k: &str) -> &'a str {
     m.get(k).map(|s| s.as_str()).unwrap_or("")
 }
 
+const CSS: &str = r#":root{--bg:#0c1424;--panel:#121c30;--panel2:#18243d;--line:#24314d;--txt:#e7eefc;--dim:#93a3c0;--acc:#4f8cff;--ok:#2dd4a7;--bad:#f87171;--warn:#fbbf24;--info:#60c6ff}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--txt);line-height:1.55;font-size:15px}
+.shell{display:flex;min-height:100vh}
+aside{width:228px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);padding:1.1rem .85rem;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:.55rem;font-weight:800;font-size:1.05rem;letter-spacing:.14em;padding:.35rem .7rem 1.15rem}
+.logo{width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,#4f8cff,#22d3ee)}
+aside nav{display:flex;flex-direction:column;gap:.15rem}
+aside nav a{color:var(--dim);text-decoration:none;padding:.55rem .75rem;border-radius:.55rem;font-size:.93rem;font-weight:500}
+aside nav a:hover{background:var(--panel2);color:var(--txt);text-decoration:none}
+aside nav a.active{background:var(--panel2);color:var(--txt);box-shadow:inset 3px 0 0 var(--acc);font-weight:600}
+.side-foot{margin-top:auto;border-top:1px solid var(--line);padding:.85rem .7rem 0;font-size:.82rem;color:var(--dim)}
+.side-foot button{background:transparent;border:1px solid var(--line);color:var(--dim);padding:.25rem .65rem;font-size:.8rem;font-weight:500}
+.side-foot button:hover{color:var(--txt);filter:none}
+.content{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:1rem;padding:1.05rem 1.75rem;border-bottom:1px solid var(--line);background:rgba(18,28,48,.85);position:sticky;top:0;z-index:5}
+.topbar h1{margin:0;font-size:1.18rem;font-weight:700}
+main{padding:1.5rem 1.75rem 2.5rem;width:100%;max-width:1180px}
+h2{font-size:1rem;margin:1.6rem 0 .7rem}
+.dim{color:var(--dim);font-size:.88rem}
+code{background:var(--panel2);padding:.1rem .35rem;border-radius:.35rem;font-size:.85em}
+pre{background:var(--panel2);border:1px solid var(--line);border-radius:.6rem;padding:.85rem 1rem;overflow:auto}
+a{color:#7db1ff;text-decoration:none} a:hover{text-decoration:underline}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th{color:var(--dim);font-weight:600;text-align:left;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em}
+th,td{padding:.6rem .75rem;border-bottom:1px solid var(--line);vertical-align:top}
+tr:hover td{background:rgba(255,255,255,.03)}
+.badge{display:inline-block;padding:.12rem .55rem;border-radius:999px;font-size:.75rem;font-weight:700}
+.badge.ok{background:rgba(45,212,167,.16);color:var(--ok)}
+.badge.bad{background:rgba(248,113,113,.16);color:var(--bad)}
+.badge.warn{background:rgba(251,191,36,.16);color:var(--warn)}
+.badge.info{background:rgba(96,198,255,.16);color:var(--info)}
+button{cursor:pointer;background:var(--acc);color:#fff;border:0;padding:.42rem .95rem;border-radius:.5rem;font-size:.86rem;font-weight:600}
+button:hover{filter:brightness(1.12)}
+input,select,textarea{background:var(--panel2);border:1px solid var(--line);color:var(--txt);padding:.45rem .65rem;border-radius:.5rem;font-size:.9rem;max-width:28rem}
+label{display:inline-flex;flex-direction:column;gap:.3rem;font-size:.83rem;color:var(--dim);margin:.3rem 0}
+form.block{background:var(--panel);border:1px solid var(--line);border-radius:.7rem;padding:1rem 1.15rem;margin:.65rem 0}
+form.block p{display:flex;flex-wrap:wrap;align-items:flex-end;gap:.55rem}
+form.inline{display:inline-block;margin:.15rem}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:.9rem;margin:.25rem 0 1.1rem}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:.8rem;padding:1rem 1.15rem;display:flex;flex-direction:column;gap:.3rem}
+.stat-label{color:var(--dim);font-size:.75rem;text-transform:uppercase;letter-spacing:.07em}
+.stat-value{font-size:1.65rem;font-weight:750;line-height:1.15}
+.stat-value.ok{color:var(--ok)} .stat-value.bad{color:var(--bad)} .stat-value.warn{color:var(--warn)}
+.stat-sub{color:var(--dim);font-size:.82rem}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:.9rem;margin-bottom:.9rem}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:.8rem;padding:1.1rem 1.25rem;min-width:0}
+.panel h2{margin:.1rem 0 .85rem}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:.75rem;padding:.85rem 1.05rem;margin:.55rem 0}
+.msg{background:rgba(45,212,167,.14);color:var(--ok);padding:.6rem .9rem;border-radius:.6rem}
+.err{background:rgba(248,113,113,.14);color:var(--bad);padding:.6rem .9rem;border-radius:.6rem}
+details{margin:.75rem 0;border:1px solid var(--line);border-radius:.6rem;padding:.55rem .9rem;background:var(--panel)}
+td details{border:0;background:transparent;padding:0;margin:0;display:inline-block}
+summary{cursor:pointer;font-weight:600;font-size:.85rem}
+.donut{width:118px;height:118px;border-radius:50%;position:relative;margin:.35rem 0 .65rem}
+.donut::after{content:'';position:absolute;inset:24%;background:var(--panel);border-radius:50%}
+.legend{display:flex;gap:1.15rem;font-size:.86rem;color:var(--dim);flex-wrap:wrap}
+.dot{display:inline-block;width:.65rem;height:.65rem;border-radius:50%;margin-right:.35rem}
+.auth{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1.1rem;padding:1.5rem}
+.auth .brand{padding:0}
+.auth .box{width:min(620px,100%);background:var(--panel);border:1px solid var(--line);border-radius:1rem;padding:1.6rem 1.8rem}
+@media(max-width:820px){.shell{flex-direction:column}aside{width:100%;height:auto;position:static;flex-direction:row;flex-wrap:wrap;align-items:center}aside nav{flex-direction:row;flex-wrap:wrap}.side-foot{margin:0 0 0 auto;border:0;padding:0}}"#;
+
+/// Batang histogram sederhana (viewBox 0..100, lebar persen) — tanpa library chart.
+fn bar_chart(vals: &[i64]) -> String {
+    let max = vals.iter().copied().max().unwrap_or(0).max(1);
+    let n = vals.len().max(1) as f32;
+    let bw = 100.0 / n;
+    let mut bars = String::new();
+    for (i, v) in vals.iter().enumerate() {
+        let x = i as f32 * bw;
+        if *v == 0 {
+            // bucket kosong = tick tipis warna redup, bukan batang palsu
+            bars.push_str(&format!(
+                "<rect x='{:.2}' y='98.6' width='{:.2}' height='1.4' fill='#2a3a5c'/>",
+                x + bw * 0.15,
+                bw * 0.7
+            ));
+            continue;
+        }
+        let h = (*v as f32 / max as f32) * 92.0;
+        bars.push_str(&format!(
+            "<rect x='{:.2}' y='{:.2}' width='{:.2}' height='{:.2}' fill='#4f8cff' rx='1.2'><title>{} alert</title></rect>",
+            x + bw * 0.15,
+            100.0 - h,
+            bw * 0.7,
+            h,
+            v
+        ));
+    }
+    format!(
+        "<svg viewBox='0 0 100 100' preserveAspectRatio='none' style='width:100%;height:120px'>{bars}</svg>"
+    )
+}
+
 fn page(title: &str, user: Option<&crate::security::User>, body: &str) -> String {
-    let nav = match user {
-        Some(u) => format!(
-            r#"<nav><a href="/dashboard">Dashboard</a> <a href="/alerts">Alert</a> <a href="/incidents">Insiden</a> {}<form class="inline" method="post" action="/logout"><button>Keluar ({})</button></form></nav>"#,
-            if u.role == "admin" {
-                r#"<a href="/integrations">Integrasi</a> <a href="/users">Pengguna</a> "#
+    let shell = match user {
+        Some(u) => {
+            let active = |label: &str| {
+                if title.starts_with(label) {
+                    " class=\"active\""
+                } else {
+                    ""
+                }
+            };
+            let admin_links = if u.role == "admin" {
+                format!(
+                    "<a href=\"/integrations\"{}>Integrasi</a><a href=\"/users\"{}>Pengguna</a>",
+                    active("Integrasi"),
+                    active("Pengguna")
+                )
             } else {
-                ""
-            },
-            esc(&u.username)
+                String::new()
+            };
+            format!(
+                r#"<div class="shell"><aside>
+<div class="brand"><span class="logo"></span>TITEN</div>
+<nav><a href="/dashboard"{d}>Dashboard</a><a href="/alerts"{a}>Alert</a><a href="/incidents"{i}>Insiden</a>{admin}</nav>
+<div class="side-foot">{user} · <form class="inline" method="post" action="/logout"><button>Keluar</button></form></div>
+</aside><div class="content"><header class="topbar"><h1>{title}</h1></header><main>{body}</main></div></div>"#,
+                d = active("Dashboard"),
+                a = active("Alert"),
+                i = active("Insiden"),
+                admin = admin_links,
+                user = esc(&u.username),
+                title = esc(title),
+                body = body
+            )
+        }
+        None => format!(
+            r#"<div class="auth"><div class="brand"><span class="logo"></span>TITEN</div><div class="box">{body}</div></div>"#
         ),
-        None => String::new(),
     };
     format!(
         r#"<!doctype html><html lang="id"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{} — TITEN</title><style>
-body{{font-family:system-ui,sans-serif;max-width:1000px;margin:1.5rem auto;padding:0 1rem;color:#222;line-height:1.45}}
-nav{{display:flex;gap:1rem;align-items:center;margin-bottom:1.25rem;padding:.6rem 0;border-bottom:2px solid #eee}}
-nav a{{color:#0b5;text-decoration:none;font-weight:600}} nav form.inline{{margin-left:auto}}
-table{{border-collapse:collapse;width:100%}} td,th{{border:1px solid #ddd;padding:.4rem;text-align:left;vertical-align:top}}
-.badge{{padding:.15rem .5rem;border-radius:.75rem;font-size:.8rem;font-weight:600}}
-.badge.ok{{background:#dfd}} .badge.bad{{background:#fdd}} .badge.warn{{background:#ffd}} .badge.info{{background:#eef}}
-button{{cursor:pointer;padding:.35rem .8rem}} input,select,textarea{{padding:.3rem;max-width:28rem}}
-details{{margin:.75rem 0;border:1px solid #ddd;border-radius:.4rem;padding:.4rem .7rem;background:#fafafa}}
-summary{{cursor:pointer;font-weight:600}} .grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.75rem}}
-.card{{border:1px solid #ddd;border-radius:.5rem;padding:.75rem}} .msg{{background:#dfd;padding:.5rem;border-radius:.4rem}}
-.err{{background:#fdd;padding:.5rem;border-radius:.4rem}} h1{{font-size:1.4rem}} h2{{font-size:1.15rem;margin-top:1.5rem}}
-form.block{{border:1px solid #eee;border-radius:.5rem;padding:.75rem;margin:.5rem 0}}
-</style></head><body>{}<main>{}</main></body></html>"#,
-        esc(title),
-        nav,
-        body
+<title>{} — TITEN</title><style>{CSS}</style></head><body>{shell}</body></html>"#,
+        esc(title)
     )
 }
 
@@ -453,8 +558,25 @@ pub async fn dashboard(State(st): State<S>, headers: HeaderMap) -> Response {
         Ok(u) => u,
         Err(r) => return r,
     };
-    let (cards, incidents_html, tech) = {
+    // data target Prometheus (di luar lock)
+    let targets: Option<Result<Vec<(String, String, String)>, String>> = {
+        let it = {
+            let conn = st.db.lock().unwrap();
+            crate::integrations::by_type(&conn, "prometheus")
+        };
+        match it {
+            None => None,
+            Some(it) => Some(
+                crate::integrations::prometheus_targets(&st.http, &st.data_dir, &it)
+                    .await
+                    .map_err(|e| e.to_string()),
+            ),
+        }
+    };
+
+    let (stats, buckets, inc_rows, recs, tech) = {
         let conn = st.db.lock().unwrap();
+        let now = crate::db::now();
         let active: i64 = conn
             .query_row("SELECT COUNT(*) FROM incidents WHERE status != 'closed'", [], |r| r.get(0))
             .unwrap_or(0);
@@ -465,10 +587,9 @@ pub async fn dashboard(State(st): State<S>, headers: HeaderMap) -> Response {
                 |r| r.get(0),
             )
             .unwrap_or(0);
-        let hosts_count: i64 = conn
+        let total_alerts: i64 = conn
             .query_row("SELECT COUNT(*) FROM alerts", [], |r| r.get(0))
             .unwrap_or(0);
-        let inc_rows = crate::incidents::list(&conn);
         let unacked: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM alerts WHERE status='firing' AND acknowledged_at IS NULL",
@@ -485,21 +606,34 @@ pub async fn dashboard(State(st): State<S>, headers: HeaderMap) -> Response {
             )
             .unwrap_or(0);
 
-        let health = if critical > 0 {
-            "<span class='badge bad'>Bermasalah</span>"
-        } else if active > 0 {
-            "<span class='badge warn'>Perlu perhatian</span>"
-        } else {
-            "<span class='badge ok'>Sehat</span>"
-        };
+        // histogram alert per jam, 24 jam terakhir
+        let mut buckets = vec![0i64; 24];
+        let start = now - 24 * 3600;
+        if let Ok(mut s) = conn.prepare("SELECT received_at FROM alerts WHERE received_at >= ?1") {
+            if let Ok(rows) = s.query_map([start], |r| r.get::<_, i64>(0)) {
+                for at in rows.flatten() {
+                    let idx = ((at - start) / 3600).clamp(0, 23) as usize;
+                    buckets[idx] += 1;
+                }
+            }
+        }
+        let recent = buckets.iter().sum::<i64>();
 
-        let cards = format!(
-            "<div class='grid'>
-<div class='card'><b>Kesehatan infrastruktur</b><p>{health}</p></div>
-<div class='card'><b>Insiden aktif</b><p>{active}</p></div>
-<div class='card'><b>Alert kritis</b><p>{critical}</p></div>
-<div class='card'><b>Alert tercatat</b><p>{hosts_count}</p></div>
-</div>"
+        let (health_cls, health_txt) = if critical > 0 {
+            ("bad", "Bermasalah")
+        } else if active > 0 {
+            ("warn", "Perlu perhatian")
+        } else {
+            ("ok", "Sehat")
+        };
+        let stats = format!(
+            "<div class='stats'>
+<div class='stat'><span class='stat-label'>Kesehatan infrastruktur</span><span class='stat-value {health_cls}'>{health_txt}</span><span class='stat-sub'>{critical} alert kritis aktif</span></div>
+<div class='stat'><span class='stat-label'>Insiden aktif</span><span class='stat-value'>{active}</span><span class='stat-sub'>{unanalyzed} belum dianalisis</span></div>
+<div class='stat'><span class='stat-label'>Alert kritis</span><span class='stat-value {}'>{critical}</span><span class='stat-sub'>{unacked} belum ditangani</span></div>
+<div class='stat'><span class='stat-label'>Alert 24 jam terakhir</span><span class='stat-value'>{recent}</span><span class='stat-sub'>total {total_alerts} alert tercatat</span></div>
+</div>",
+            if critical > 0 { "bad" } else { "ok" }
         );
 
         let mut recs = String::new();
@@ -516,81 +650,97 @@ pub async fn dashboard(State(st): State<S>, headers: HeaderMap) -> Response {
         if recs.is_empty() {
             recs = "<li>Tidak ada tindakan yang mendesak saat ini.</li>".into();
         }
-        let recs = format!("<h2>Tindakan yang disarankan</h2><ul>{recs}</ul>");
 
-        let mut inc_html = String::new();
-        for i in inc_rows.iter().take(6) {
+        let mut inc_html = String::from("<table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Dibuat</th></tr>");
+        for i in crate::incidents::list(&conn).iter().take(6) {
             inc_html.push_str(&format!(
-                "<tr><td><a href='/incidents/{}'>{}</a></td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                "<tr><td><a href='/incidents/{}'>{}</a></td><td><span class='badge info'>{}</span></td><td><span class='badge {}'>{}</span></td><td>{}</td></tr>",
                 i.id,
                 esc(&i.title),
                 esc(&i.status),
+                if i.severity == "critical" { "bad" } else if i.severity == "warning" { "warn" } else { "info" },
                 esc(&i.severity),
                 esc(&fmt_ts(i.created_at)),
             ));
         }
-        if inc_html.is_empty() {
-            inc_html = "<tr><td colspan='4'>Belum ada insiden.</td></tr>".into();
-        }
-        let incidents_html = format!(
-            "<h2>Insiden terbaru</h2><table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Dibuat</th></tr>{inc_html}</table>{recs}"
-        );
+        inc_html.push_str("</table>");
+        let inc_html = if inc_html.contains("<tr><td>") {
+            inc_html
+        } else {
+            "<p class='dim'>Belum ada insiden.</p>".to_string()
+        };
+        let inc_rows = inc_html;
 
         let tech = format!(
-            "<details><summary>Detail teknis</summary><p>Query yang digunakan: <code>up</code> (Prometheus), endpoint <code>/api/v1/targets</code>. Jumlah alert di database: {hosts_count}.</p></details>"
+            "<details><summary>Detail teknis</summary><p>Query yang digunakan: <code>up</code> (Prometheus), endpoint <code>/api/v1/targets</code>. Jumlah alert di database: {total_alerts}.</p></details>"
         );
-        (cards, incidents_html, tech)
+        (stats, buckets, inc_rows, recs, tech)
     };
 
-    // data host dari Prometheus (di luar lock)
-    let hosts_html = {
-        let it = {
-            let conn = st.db.lock().unwrap();
-            crate::integrations::by_type(&conn, "prometheus")
-        };
-        match it {
-        None => {
-            "<h2>Host yang dipantau</h2><p>Data belum tersedia — hubungkan Prometheus untuk melihat host dan kesehatan layanan.</p>".to_string()
-        }
-        Some(it) => {
-            match crate::integrations::prometheus_targets(&st.http, &st.data_dir, &it).await
-            {
-                Ok(targets) if targets.is_empty() => {
-                    "<h2>Host yang dipantau</h2><p>Data belum tersedia — Prometheus belum melaporkan target aktif.</p>".into()
+    let chart = format!(
+        "<section class='panel'><h2>Alert 24 jam terakhir</h2>{}<p class='dim'>{} alert dalam 24 jam · puncak {} alert/jam</p></section>",
+        bar_chart(&buckets),
+        buckets.iter().sum::<i64>(),
+        buckets.iter().copied().max().unwrap_or(0)
+    );
+
+    // panel kesehatan host + tabel target
+    let (hosts_panel, health_panel) = match &targets {
+        None => (
+            "<section class='panel'><h2>Host yang dipantau</h2><p class='dim'>Belum tersambung. Hubungkan Prometheus di halaman Integrasi untuk melihat host dan kesehatan layanan — <a href='/integrations'>atur sekarang</a>.</p></section>".to_string(),
+            "<section class='panel'><h2>Kesehatan host</h2><p class='dim'>Belum ada sumber data host.</p><h2>Tindakan yang disarankan</h2><ul>".to_string(),
+        ),
+        Some(Err(e)) => (
+            format!(
+                "<section class='panel'><h2>Host yang dipantau</h2><p class='err'>{}</p></section>",
+                esc(e)
+            ),
+            "<section class='panel'><h2>Kesehatan host</h2><p class='err'>Prometheus tidak dapat dihubungi.</p><h2>Tindakan yang disarankan</h2><ul>".to_string(),
+        ),
+        Some(Ok(t)) => {
+            let up = t.iter().filter(|(_, _, h)| h == "up").count();
+            let down = t.len() - up;
+            if t.is_empty() {
+                (
+                    "<section class='panel'><h2>Host yang dipantau</h2><p class='dim'>Prometheus belum melaporkan target aktif.</p></section>".to_string(),
+                    "<section class='panel'><h2>Kesehatan host</h2><p class='dim'>Belum ada target.</p><h2>Tindakan yang disarankan</h2><ul>".to_string(),
+                )
+            } else {
+                let total = t.len() as f32;
+                let pct = up as f32 / total * 100.0;
+                let mut rows = String::from("<table><tr><th>Host</th><th>Pekerjaan</th><th>Kesehatan</th></tr>");
+                for (instance, job, health) in t.iter().take(50) {
+                    let badge = if health == "up" {
+                        "<span class='badge ok'>sehat</span>"
+                    } else {
+                        "<span class='badge bad'>bermasalah</span>"
+                    };
+                    rows.push_str(&format!(
+                        "<tr><td>{}</td><td>{}</td><td>{badge}</td></tr>",
+                        esc(instance),
+                        esc(job)
+                    ));
                 }
-                Ok(targets) => {
-                    let mut rows = String::new();
-                    for (instance, job, health) in targets.iter().take(50) {
-                        let badge = if health == "up" {
-                            "<span class='badge ok'>sehat</span>"
-                        } else {
-                            "<span class='badge bad'>bermasalah</span>"
-                        };
-                        rows.push_str(&format!(
-                            "<tr><td>{}</td><td>{}</td><td>{badge}</td></tr>",
-                            esc(instance),
-                            esc(job)
-                        ));
-                    }
-                    format!("<h2>Host yang dipantau</h2><table><tr><th>Host</th><th>Pekerjaan</th><th>Kesehatan</th></tr>{rows}</table>")
-                }
-                Err(e) => format!(
-                    "<h2>Host yang dipantau</h2><p class='err'>{}</p><details><summary>Detail teknis</summary><p>{}</p></details>",
-                    esc(&e),
-                    esc(&e)
-                ),
+                rows.push_str("</table>");
+                let hosts_panel = format!("<section class='panel'><h2>Host yang dipantau</h2>{rows}</section>");
+                let health_panel = format!(
+                    "<section class='panel'><h2>Kesehatan host</h2>
+<div class='donut' style='background:conic-gradient(var(--ok) 0 {pct:.1}%, var(--bad) {pct:.1}% 100%)'></div>
+<div class='legend'><span><span class='dot' style='background:var(--ok)'></span>{up} sehat</span><span><span class='dot' style='background:var(--bad)'></span>{down} bermasalah</span></div>
+<h2>Tindakan yang disarankan</h2><ul>"
+                );
+                (hosts_panel, health_panel)
             }
         }
-        }
     };
+    let health_panel = format!("{health_panel}{recs}</ul></section>");
 
-    let _ = &u;
-    Html(page(
-        "Dashboard",
-        Some(&u),
-        &format!("<h1>Dashboard</h1>{cards}{hosts_html}{incidents_html}{tech}"),
-    ))
-    .into_response()
+    let body = format!(
+        "{stats}<div class='panels'>{chart}{health_panel}</div>
+<div class='panels'><section class='panel'><h2>Insiden terbaru</h2>{inc_rows}</section>{hosts_panel}</div>{tech}"
+    );
+
+    Html(page("Dashboard", Some(&u), &body)).into_response()
 }
 
 // ---------- alert ----------
@@ -621,7 +771,7 @@ pub async fn alerts_page(State(st): State<S>, headers: HeaderMap) -> Response {
         })
         .unwrap_or_default()
     };
-    let mut body = String::from("<h1>Alert</h1><table><tr><th>Alert</th><th>Severity</th><th>Sumber</th><th>Status</th><th>Diterima</th><th>Aksi</th></tr>");
+    let mut body = String::from("<table><tr><th>Alert</th><th>Severity</th><th>Sumber</th><th>Status</th><th>Diterima</th><th>Aksi</th></tr>");
     for (id, name, sev, labels, status, received, ack) in &rows {
         let badge = match sev.as_str() {
             "critical" => "<span class='badge bad'>critical</span>",
@@ -634,7 +784,7 @@ pub async fn alerts_page(State(st): State<S>, headers: HeaderMap) -> Response {
             format!("<form class='inline' method='post' action='/alerts/{id}/ack'><button>Acknowledge</button></form>")
         };
         body.push_str(&format!(
-            "<tr><td>{}</td><td>{badge}</td><td><details><summary>label</summary><code>{}</code></details></td><td>{}</td><td>{}</td><td>{ack_btn}</td></tr>",
+            "<tr><td>{}</td><td>{badge}</td><td><details><summary>labels</summary><code>{}</code></details></td><td>{}</td><td>{}</td><td>{ack_btn}</td></tr>",
             esc(name),
             esc(labels),
             esc(status),
@@ -676,7 +826,7 @@ pub async fn incidents_page(State(st): State<S>, headers: HeaderMap) -> Response
         let conn = st.db.lock().unwrap();
         crate::incidents::list(&conn)
     };
-    let mut body = String::from("<h1>Insiden</h1>\
+    let mut body = String::from("\
         <form class='block' method='post' action='/incidents'>\
         <p><label>Judul <input name='title' required></label> \
         <label>Severity <select name='severity'><option>warning</option><option>critical</option><option>info</option></select></label></p>\
@@ -684,10 +834,11 @@ pub async fn incidents_page(State(st): State<S>, headers: HeaderMap) -> Response
         <table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Mulai</th><th>Penanggung jawab</th></tr>");
     for i in &rows {
         body.push_str(&format!(
-            "<tr><td><a href='/incidents/{}'>{}</a></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            "<tr><td><a href='/incidents/{}'>{}</a></td><td><span class='badge info'>{}</span></td><td><span class='badge {}'>{}</span></td><td>{}</td><td>{}</td></tr>",
             i.id,
             esc(&i.title),
             esc(&i.status),
+            if i.severity == "critical" { "bad" } else if i.severity == "warning" { "warn" } else { "info" },
             esc(&i.severity),
             esc(&i.started_at.map(fmt_ts).unwrap_or_else(|| "-".into())),
             esc(i.assigned_name.as_deref().unwrap_or("-")),
@@ -762,7 +913,7 @@ fn build_incident_page(
     let ai_configured = !crate::db::setting(conn, "ai_base_url", "").is_empty();
 
     let mut body = format!(
-        "<h1>{}</h1><p><span class='badge info'>{}</span> <span class='badge {}'>{}</span> — mulai {} · dibuat {}</p>{}",
+        "<h2>{}</h2><p><span class='badge info'>{}</span> <span class='badge {}'>{}</span> — mulai {} · dibuat {}</p>{}",
         esc(&inc.title),
         esc(&inc.status),
         if inc.status == "closed" { "ok" } else { "warn" },
@@ -1213,7 +1364,7 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
     };
 
     let body = format!(
-        "<h1>Integrasi</h1>{}
+        "{}
 <h2>Tambah / ubah integrasi</h2>
 <form class='block' method='post' action='/integrations'>
 <p><label>Jenis <select name='type'><option value='prometheus'>Prometheus</option><option value='loki'>Loki</option><option value='alertmanager'>Alertmanager</option></select></label>
@@ -1226,7 +1377,7 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
 <form class='block' method='post' action='/integrations'>
 <input type='hidden' name='type' value='ai'>
 <p><label>Mode <select name='ai_mode'><option value='lokal'{}>Lokal (Ollama / llama.cpp)</option><option value='eksternal'{}>API eksternal (OpenAI-compatible, berbayar)</option></select></label></p>
-<p><label>URL <input name='url' value='{}' placeholder='http://localhost:11434 atau https://api.openai.com/v1'></label></p>
+<p><label>URL <input name='url' value='{}' placeholder='http://localhost:11434'></label></p>
 <p><label>Model <input name='name' value='{}' placeholder='llama3'></label></p>
 <p><label>API key (mode eksternal; kosongkan bila tidak diubah) <input name='api_key' type='password' autocomplete='new-password'></label></p>
 <p><label>Jendela pengelompokan alert (detik) <input name='window' value='{}'></label></p>
@@ -1396,7 +1547,7 @@ pub async fn users_page(State(st): State<S>, headers: HeaderMap, Query(q): Query
     }
     table.push_str("</table>");
     let body = format!(
-        "<h1>Pengguna</h1>{}
+        "{}
 <h2>Tambah pengguna</h2>
 <form class='block' method='post' action='/users'>
 <p><label>Username <input name='username' required minlength='3'></label>
