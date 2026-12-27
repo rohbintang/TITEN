@@ -224,6 +224,101 @@ fn notices(q: &HashMap<String, String>) -> String {
     out
 }
 
+/// Label alert yang menjadi sumber insiden (digabung dari semua alert satu grup).
+fn incident_labels(
+    conn: &rusqlite::Connection,
+    id: i64,
+) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    if let Ok(mut s) = conn.prepare(
+        "SELECT a.labels_json FROM alerts a JOIN alert_groups g ON a.group_id=g.id WHERE g.incident_id=?1",
+    ) {
+        if let Ok(rows) = s.query_map([id], |r| r.get::<_, String>(0)) {
+            for j in rows.flatten() {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&j) {
+                    if let Some(obj) = v.as_object() {
+                        for (k, val) in obj {
+                            out.insert(k.clone(), val.as_str().unwrap_or("").to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Ambil daftar container Docker (async, di luar lock). None = belum dikonfigurasi.
+async fn fetch_docker(
+    st: &S,
+) -> Option<Result<Vec<crate::integrations::Container>, String>> {
+    let it = {
+        let conn = st.db.lock().unwrap();
+        crate::integrations::by_type(&conn, "docker")
+    };
+    match it {
+        Some(it) if it.enabled => {
+            Some(crate::integrations::docker_containers(&st.http, &st.data_dir, &it).await)
+        }
+        _ => None,
+    }
+}
+
+/// Panel konteks deployment untuk halaman detail insiden.
+fn deploy_panel(
+    docker: &Option<Result<Vec<crate::integrations::Container>, String>>,
+    labels: &std::collections::BTreeMap<String, String>,
+    start: i64,
+) -> String {
+    let mut s = String::from("<h2>Konteks deployment</h2>");
+    match docker {
+        None => s.push_str(
+            "<p class='dim'>Docker belum dikonfigurasi — tambahkan integrasi Docker (mis. <code>unix:///var/run/docker.sock</code>) untuk melihat container terkait dan waktu perubahan terakhir.</p>",
+        ),
+        Some(Err(e)) => s.push_str(&format!(
+            "<p class='err'>Konteks deployment tidak tersedia: {}. Halaman insiden tetap dapat digunakan.</p>",
+            esc(e)
+        )),
+        Some(Ok(cs)) => {
+            let m = crate::integrations::match_container(cs, labels);
+            if m.is_empty() {
+                s.push_str(
+                    "<p class='dim'>Tidak ada container yang cocok dengan label alert insiden ini.</p>",
+                );
+            }
+            for c in m.iter().take(5) {
+                let umur = start - c.created;
+                let flag = if (0..86400).contains(&umur) {
+                    format!(
+                        " <span class='badge warn'>kandidat perubahan — dibuat {} jam sebelum insiden</span>",
+                        umur / 3600
+                    )
+                } else {
+                    String::new()
+                };
+                let lbls: String = c
+                    .labels
+                    .iter()
+                    .map(|(k, v)| format!("<li><code>{}</code> = <code>{}</code></li>", esc(k), esc(v)))
+                    .collect();
+                s.push_str(&format!(
+                    "<div class='card'><p><b>{}</b> {flag}</p><p class='dim'>image <code>{}</code> · {} · dibuat {}</p>{}</div>",
+                    esc(&c.name),
+                    esc(&c.image),
+                    esc(&c.status),
+                    esc(&fmt_ts(c.created)),
+                    if lbls.is_empty() {
+                        String::new()
+                    } else {
+                        format!("<details><summary>labels container</summary><ul>{lbls}</ul></details>")
+                    }
+                ));
+            }
+        }
+    }
+    s
+}
+
 // ---------- halaman umum ----------
 
 pub async fn home(State(st): State<S>, headers: HeaderMap) -> Response {
@@ -884,9 +979,10 @@ pub async fn incident_detail(
         Ok(u) => u,
         Err(r) => return r,
     };
+    let docker = fetch_docker(&st).await;
     let body = {
         let conn = st.db.lock().unwrap();
-        match build_incident_page(&conn, &st.data_dir, id, &q) {
+        match build_incident_page(&conn, &st.data_dir, id, &q, &docker) {
             Some(b) => b,
             None => {
                 return Html(page(
@@ -906,6 +1002,7 @@ fn build_incident_page(
     data_dir: &std::path::Path,
     id: i64,
     q: &HashMap<String, String>,
+    docker: &Option<Result<Vec<crate::integrations::Container>, String>>,
 ) -> Option<String> {
     let inc = crate::incidents::get(conn, id)?;
     let events = crate::incidents::events(conn, id);
@@ -973,6 +1070,11 @@ fn build_incident_page(
             if inc.status == "resolved" { " selected" } else { "" },
         ));
     }
+
+    // konteks deployment (Docker)
+    let labels = incident_labels(conn, id);
+    let start = inc.started_at.unwrap_or(inc.created_at);
+    body.push_str(&deploy_panel(docker, &labels, start));
 
     // timeline
     body.push_str("<h2>Timeline</h2><table><tr><th>Waktu</th><th>Jenis</th><th>Ringkasan</th><th>Bukti</th></tr>");
@@ -1250,7 +1352,18 @@ pub async fn incident_analyze(State(st): State<S>, headers: HeaderMap, Path(id):
             None => String::new(),
         }
     };
-    let context = format!("{context}{metric_evidence}{log_evidence}");
+    // konteks deployment (Docker) — kandidat perubahan untuk analisis
+    let deploy_evidence = {
+        let labels = {
+            let conn = st.db.lock().unwrap();
+            incident_labels(&conn, id)
+        };
+        match fetch_docker(&st).await {
+            Some(Ok(cs)) => crate::integrations::context_summary(&cs, &labels),
+            _ => String::new(),
+        }
+    };
+    let context = format!("{context}{deploy_evidence}{metric_evidence}{log_evidence}");
 
     match crate::ai::analyze(&st.http, &mode, &base, &model, api_key.as_deref(), &context).await {
         Ok(rca) => {
@@ -1367,9 +1480,9 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
         "{}
 <h2>Tambah / ubah integrasi</h2>
 <form class='block' method='post' action='/integrations'>
-<p><label>Jenis <select name='type'><option value='prometheus'>Prometheus</option><option value='loki'>Loki</option><option value='alertmanager'>Alertmanager</option></select></label>
+<p><label>Jenis <select name='type'><option value='prometheus'>Prometheus</option><option value='loki'>Loki</option><option value='alertmanager'>Alertmanager</option><option value='docker'>Docker</option></select></label>
 <label>Nama <input name='name' required></label></p>
-<p><label>URL <input name='url' type='url' required placeholder='http://layanan:port'></label></p>
+<p><label>URL (<code>http(s)://…</code>; untuk Docker: <code>unix:///var/run/docker.sock</code>) <input name='url' required placeholder='http://layanan:port'></label></p>
 <p><label>Kredensial (opsional, <code>user:pass</code> atau token — dikosongkan bila tidak diubah) <input name='credential'></label></p>
 <p><button>Simpan</button></p></form>
 <table><tr><th>Nama</th><th>Jenis</th><th>URL</th><th>Status</th><th>Aktif</th><th>Keterangan</th><th>Aksi</th></tr>{rows}</table>

@@ -72,8 +72,16 @@ pub fn upsert(
     if url.is_empty() {
         return Err("URL tidak boleh kosong".into());
     }
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return Err("URL harus diawali http:// atau https://".into());
+    let ok_url = url.starts_with("http://")
+        || url.starts_with("https://")
+        || (kind == "docker" && url.starts_with("unix://"));
+    if !ok_url {
+        return Err(if kind == "docker" {
+            "URL harus diawali unix:// (mis. unix:///var/run/docker.sock) atau http(s)://"
+        } else {
+            "URL harus diawali http:// atau https://"
+        }
+        .into());
     }
     let existing = by_type(conn, kind);
     let enc: Option<String> = match credential {
@@ -136,8 +144,14 @@ pub async fn test(
     let path = match it.kind.as_str() {
         "prometheus" => "/api/v1/status/buildinfo",
         "loki" => "/ready",
+        "docker" => "/_ping",
         _ => "/-/healthy",
     };
+    if it.kind == "docker" {
+        return docker_api(client, data_dir, it, path)
+            .await
+            .map(|_| "Koneksi berhasil".into());
+    }
     let url = format!("{}{}", it.url, path);
     let resp = authed(client.get(&url), cred.as_deref())
         .timeout(std::time::Duration::from_secs(8))
@@ -284,38 +298,239 @@ pub async fn loki_query(
     })
 }
 
+// ---------- Docker (read-only) ----------
+
+#[derive(Debug, Clone)]
+pub struct Container {
+    pub name: String,
+    pub image: String,
+    pub status: String,
+    pub created: i64,
+    pub labels: std::collections::BTreeMap<String, String>,
+}
+
+/// GET minimal ke Docker Engine API.
+/// - `unix:///path/docker.sock` → klien HTTP/1.0 di atas Unix socket (respons dijamin
+///   tidak chunked dan ditutup setelah body, jadi cukup baca sampai EOF).
+/// - `http(s)://...` → lewat reqwest.
+/// # ponytail: klien tulis-tangan untuk endpoint JSON sesekali; ganti connector unix bila
+/// nanti butuh banyak endpoint Docker (streaming log dsb.).
+async fn docker_api(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    it: &Integration,
+    path: &str,
+) -> Result<String, String> {
+    if let Some(sock) = it.url.strip_prefix("unix://") {
+        return unix_get(sock, path).await;
+    }
+    let cred = credential(data_dir, it);
+    let url = format!("{}{}", it.url, path);
+    let resp = authed(client.get(&url), cred.as_deref())
+        .timeout(std::time::Duration::from_secs(8))
+        .send()
+        .await
+        .map_err(|e| format!("Docker tidak dapat dihubungi: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Docker API menjawab status {}", resp.status()));
+    }
+    resp.text()
+        .await
+        .map_err(|e| format!("jawaban Docker tidak terbaca: {e}"))
+}
+
+#[cfg(unix)]
+async fn unix_get(sock: &str, path: &str) -> Result<String, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let fut = async {
+        let mut s = tokio::net::UnixStream::connect(sock)
+            .await
+            .map_err(|e| format!("tidak dapat terhubung ke socket {sock}: {e}"))?;
+        let req = format!("GET {path} HTTP/1.0\r\nHost: docker\r\nAccept: application/json\r\n\r\n");
+        s.write_all(req.as_bytes()).await.map_err(|e| e.to_string())?;
+        let mut buf = Vec::new();
+        s.read_to_end(&mut buf).await.map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&buf).to_string();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((text.as_str(), ""));
+        let first = head.lines().next().unwrap_or("");
+        if !first.contains(" 200") {
+            return Err(format!("Docker API menjawab: {first}"));
+        }
+        Ok(body.to_string())
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(8), fut)
+        .await
+        .map_err(|_| "Docker API tidak merespon dalam 8 detik".to_string())?
+}
+
+#[cfg(not(unix))]
+async fn unix_get(_sock: &str, _path: &str) -> Result<String, String> {
+    Err("Unix socket hanya didukung di Linux".into())
+}
+
+/// Daftar container (read-only). `all=true` agar container berhenti tetap terlihat.
+pub async fn docker_containers(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    it: &Integration,
+) -> Result<Vec<Container>, String> {
+    let body = docker_api(client, data_dir, it, "/containers/json?all=true").await?;
+    let v: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| format!("jawaban Docker tidak valid: {e}"))?;
+    let arr = v
+        .as_array()
+        .ok_or_else(|| "jawaban Docker tidak valid (bukan daftar)".to_string())?;
+    Ok(arr
+        .iter()
+        .map(|c| Container {
+            name: c["Names"][0]
+                .as_str()
+                .unwrap_or("-")
+                .trim_start_matches('/')
+                .to_string(),
+            image: c["Image"].as_str().unwrap_or("-").to_string(),
+            status: c["Status"].as_str().unwrap_or("-").to_string(),
+            created: c["Created"].as_i64().unwrap_or(0),
+            labels: c["Labels"]
+                .as_object()
+                .map(|o| {
+                    o.iter()
+                        .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+        })
+        .collect())
+}
+
+/// Label alert yang relevan untuk pencocokan container.
+const MATCH_KEYS: [&str; 7] = [
+    "instance",
+    "hostname",
+    "container",
+    "container_name",
+    "pod",
+    "service",
+    "app",
+];
+
+/// Cari container yang cocok dengan label alert (case-insensitive, port dibuang).
+/// # ponytail: pencocokan eksak terhadap nama/nilai label — cukup untuk MVP; fuzzy
+/// similarity masuk saat korelasi Phase 3.
+pub fn match_container<'a>(
+    cs: &'a [Container],
+    labels: &std::collections::BTreeMap<String, String>,
+) -> Vec<&'a Container> {
+    let norm = |s: &str| {
+        s.rsplit_once(':')
+            .filter(|(_, p)| p.chars().all(|c| c.is_ascii_digit()))
+            .map(|(h, _)| h)
+            .unwrap_or(s)
+            .trim()
+            .to_lowercase()
+    };
+    let cands: Vec<String> = MATCH_KEYS
+        .iter()
+        .filter_map(|k| labels.get(*k))
+        .map(|v| norm(v))
+        .filter(|v| !v.is_empty())
+        .collect();
+    cs.iter()
+        .filter(|c| {
+            let mut hay: Vec<String> = c
+                .labels
+                .values()
+                .chain(c.labels.keys())
+                .chain(std::iter::once(&c.name))
+                .map(|s| norm(s))
+                .collect();
+            hay.push(norm(&c.image.split(':').next().unwrap_or("").to_string()));
+            cands.iter().any(|cand| hay.iter().any(|h| h == cand))
+        })
+        .collect()
+}
+
+/// Ringkasan konteks deployment untuk konteks analisis RCA (teks polos).
+pub fn context_summary(
+    cs: &[Container],
+    labels: &std::collections::BTreeMap<String, String>,
+) -> String {
+    let m = match_container(cs, labels);
+    if m.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<String> = m
+        .iter()
+        .take(3)
+        .map(|c| {
+            format!(
+                "{} (image {}, {}, dibuat {})",
+                c.name,
+                c.image,
+                c.status,
+                crate::web::fmt_ts(c.created)
+            )
+        })
+        .collect();
+    format!("Konteks deployment: {}\n", parts.join("; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cont(name: &str, image: &str, labels: &[(&str, &str)]) -> Container {
+        Container {
+            name: name.into(),
+            image: image.into(),
+            status: "Up 2 hours".into(),
+            created: 0,
+            labels: labels
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn match_container_dasar() {
+        let cs = vec![
+            cont("web-1", "repo/web:1.2", &[("com.docker.compose.service", "web")]),
+            cont("db-1", "postgres:15", &[]),
+        ];
+        let mut lbl = std::collections::BTreeMap::new();
+        // instance dengan port → cocok ke nama container
+        lbl.insert("instance".into(), "web-1:9100".into());
+        assert_eq!(match_container(&cs, &lbl).len(), 1);
+        assert_eq!(match_container(&cs, &lbl)[0].name, "web-1");
+        // nama container eksplisit → cocok
+        let mut lbl2 = std::collections::BTreeMap::new();
+        lbl2.insert("container_name".into(), "db-1".into());
+        assert_eq!(match_container(&cs, &lbl2)[0].name, "db-1");
+        // nilai label compose → cocok
+        let mut lbl3 = std::collections::BTreeMap::new();
+        lbl3.insert("service".into(), "web".into());
+        assert_eq!(match_container(&cs, &lbl3).len(), 1);
+        // tidak ada yang cocok
+        let mut lbl4 = std::collections::BTreeMap::new();
+        lbl4.insert("instance".into(), "tidak-ada:8080".into());
+        assert!(match_container(&cs, &lbl4).is_empty());
+    }
+}
+
 /// Pemeriksaan koneksi berkala → kesehatan koneksi (auto-recover saat pulih).
 /// # ponytail: lock tidak ditahan saat await (future harus Send); cukup untuk beban MVP.
 pub async fn check_health(st: &crate::AppState) {
-    let items: Vec<(Integration, Option<String>)> = {
+    let items: Vec<Integration> = {
         let conn = st.db.lock().unwrap();
-        list(&conn)
-            .into_iter()
-            .filter(|i| i.enabled)
-            .map(|i| {
-                let cred = credential(&st.data_dir, &i);
-                (i, cred)
-            })
-            .collect()
+        list(&conn).into_iter().filter(|i| i.enabled).collect()
     };
-    for (it, cred) in items {
-        let path = match it.kind.as_str() {
-            "prometheus" => "/api/v1/status/buildinfo",
-            "loki" => "/ready",
-            _ => "/-/healthy",
-        };
-        let url = format!("{}{}", it.url, path);
-        let result = authed(st.http.get(&url), cred.as_deref())
-            .timeout(std::time::Duration::from_secs(8))
-            .send()
-            .await;
+    for it in items {
+        // satu jalur uji untuk semua jenis (termasuk Docker unix socket)
+        let result = test(&st.http, &st.data_dir, &it).await;
         let (status, err) = match result {
-            Ok(resp) if resp.status().is_success() => ("ok".to_string(), None),
-            Ok(resp) => (
-                "bad".to_string(),
-                Some(format!("layanan menjawab status {}", resp.status())),
-            ),
-            Err(e) => ("bad".to_string(), Some(format!("tidak dapat dihubungi: {e}"))),
+            Ok(_) => ("ok".to_string(), None),
+            Err(e) => ("bad".to_string(), Some(e)),
         };
         let conn = st.db.lock().unwrap();
         conn.execute(
