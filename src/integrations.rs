@@ -49,17 +49,21 @@ pub fn get(conn: &Connection, id: i64) -> Option<Integration> {
     .ok()
 }
 
-pub fn by_type(conn: &Connection, kind: &str) -> Option<Integration> {
-    conn.query_row(
-        &format!("SELECT {COLS} FROM integrations WHERE type=?1 ORDER BY id LIMIT 1"),
-        [kind],
-        row_to_int,
-    )
-    .ok()
+/// Semua sumber aktif untuk satu jenis (multi-sumber: mis. banyak Prometheus).
+pub fn all_by_type(conn: &Connection, kind: &str) -> Vec<Integration> {
+    let mut stmt = match conn.prepare(&format!(
+        "SELECT {COLS} FROM integrations WHERE type=?1 AND enabled=1 ORDER BY id"
+    )) {
+        Ok(s) => s,
+        Err(_) => return Vec::new(),
+    };
+    stmt.query_map([kind], row_to_int)
+        .map(|it| it.flatten().collect())
+        .unwrap_or_default()
 }
 
-/// Simpan/ubah integrasi per jenis (satu per jenis pada MVP).
-/// `credential` Some("") = tidak diubah; Some(isi) = ganti; None = hapus.
+/// Simpan integrasi: UPDATE bila (type,url) sudah ada, selain itu INSERT sumber baru
+/// (boleh banyak sumber per jenis). `credential` Some("") = tidak diubah; Some(isi) = ganti; None = hapus.
 pub fn upsert(
     conn: &Connection,
     data_dir: &Path,
@@ -83,7 +87,13 @@ pub fn upsert(
         }
         .into());
     }
-    let existing = by_type(conn, kind);
+    let existing = conn
+        .query_row(
+            &format!("SELECT {COLS} FROM integrations WHERE type=?1 AND url=?2"),
+            params![kind, url],
+            row_to_int,
+        )
+        .ok();
     let enc: Option<String> = match credential {
         None => None,
         Some("") => existing.as_ref().and_then(|e| e.credentials_enc.clone()),
@@ -244,6 +254,52 @@ pub async fn prometheus_query(
     })
 }
 
+/// Target dari SEMUA sumber Prometheus, dedupe (instance, job).
+pub async fn prometheus_targets_all(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    its: &[Integration],
+) -> Result<Vec<(String, String, String)>, String> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut err = None;
+    for it in its {
+        match prometheus_targets(client, data_dir, it).await {
+            Ok(ts) => {
+                for t in ts {
+                    if seen.insert((t.0.clone(), t.1.clone())) {
+                        out.push(t);
+                    }
+                }
+            }
+            Err(e) => err = Some(e),
+        }
+    }
+    if out.is_empty() {
+        if let Some(e) = err {
+            return Err(e);
+        }
+    }
+    Ok(out)
+}
+
+/// Query PromQL: coba tiap sumber berurutan sampai satu sukses (failover).
+pub async fn prometheus_query_any(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    its: &[Integration],
+    query: &str,
+) -> Result<String, String> {
+    let mut last = Err("tidak ada sumber Prometheus".to_string());
+    for it in its {
+        last = prometheus_query(client, data_dir, it, query).await;
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
+}
+
 /// Query log LogQL untuk bukti (read-only).
 pub async fn loki_query(
     client: &reqwest::Client,
@@ -296,6 +352,25 @@ pub async fn loki_query(
         lines.truncate(50);
         lines.join("\n")
     })
+}
+
+/// Query log: coba tiap sumber Loki berurutan sampai satu sukses (failover).
+pub async fn loki_query_any(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    its: &[Integration],
+    query: &str,
+    start: i64,
+    end: i64,
+) -> Result<String, String> {
+    let mut last = Err("tidak ada sumber Loki".to_string());
+    for it in its {
+        last = loki_query(client, data_dir, it, query, start, end).await;
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
 }
 
 // ---------- Docker (read-only) ----------
@@ -401,6 +476,22 @@ pub async fn docker_containers(
                 .unwrap_or_default(),
         })
         .collect())
+}
+
+/// Daftar container: coba tiap sumber Docker berurutan sampai satu sukses (failover).
+pub async fn docker_containers_any(
+    client: &reqwest::Client,
+    data_dir: &Path,
+    its: &[Integration],
+) -> Result<Vec<Container>, String> {
+    let mut last = Err("tidak ada sumber Docker".to_string());
+    for it in its {
+        last = docker_containers(client, data_dir, it).await;
+        if last.is_ok() {
+            break;
+        }
+    }
+    last
 }
 
 /// Label alert yang relevan untuk pencocokan container.

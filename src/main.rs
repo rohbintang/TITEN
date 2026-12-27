@@ -76,6 +76,12 @@ async fn health_loop(st: Arc<AppState>) {
     loop {
         let interval: u64 = {
             let conn = st.db.lock().unwrap();
+            let retention: i64 = db::setting(&conn, "retention_days", "90").parse().unwrap_or(90);
+            if let Ok(n) = db::purge_old(&conn, retention) {
+                if n > 0 {
+                    println!("retensi: {n} baris data lama dihapus");
+                }
+            }
             db::setting(&conn, "poll_interval_secs", "60")
                 .parse()
                 .unwrap_or(60)

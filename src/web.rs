@@ -138,15 +138,14 @@ fn incident_labels(
 async fn fetch_docker(
     st: &S,
 ) -> Option<Result<Vec<crate::integrations::Container>, String>> {
-    let it = {
+    let its = {
         let conn = st.db.lock().unwrap();
-        crate::integrations::by_type(&conn, "docker")
+        crate::integrations::all_by_type(&conn, "docker")
     };
-    match it {
-        Some(it) if it.enabled => {
-            Some(crate::integrations::docker_containers(&st.http, &st.data_dir, &it).await)
-        }
-        _ => None,
+    if its.is_empty() {
+        None
+    } else {
+        Some(crate::integrations::docker_containers_any(&st.http, &st.data_dir, &its).await)
     }
 }
 
@@ -462,17 +461,14 @@ pub async fn dashboard(State(st): State<S>, headers: HeaderMap) -> Response {
     };
     // data target Prometheus (di luar lock)
     let targets: Option<Result<Vec<(String, String, String)>, String>> = {
-        let it = {
+        let its = {
             let conn = st.db.lock().unwrap();
-            crate::integrations::by_type(&conn, "prometheus")
+            crate::integrations::all_by_type(&conn, "prometheus")
         };
-        match it {
-            None => None,
-            Some(it) => Some(
-                crate::integrations::prometheus_targets(&st.http, &st.data_dir, &it)
-                    .await
-                    .map_err(|e| e.to_string()),
-            ),
+        if its.is_empty() {
+            None
+        } else {
+            Some(crate::integrations::prometheus_targets_all(&st.http, &st.data_dir, &its).await)
         }
     };
 
@@ -997,44 +993,43 @@ pub async fn incident_analyze(State(st): State<S>, headers: HeaderMap, Path(id):
 
     // bukti metrik dari Prometheus (read-only) — evidence selektif
     let metric_evidence = {
-        let it = {
+        let its = {
             let conn = st.db.lock().unwrap();
-            crate::integrations::by_type(&conn, "prometheus")
+            crate::integrations::all_by_type(&conn, "prometheus")
         };
-        match it {
-            Some(it) => {
-                match crate::integrations::prometheus_query(&st.http, &st.data_dir, &it, "up").await {
-                    Ok(summary) => format!("Bukti metrik (PromQL `up`): {summary}\n"),
-                    Err(e) => format!("Bukti metrik tidak tersedia: {e}\n"),
-                }
+        if its.is_empty() {
+            String::new()
+        } else {
+            match crate::integrations::prometheus_query_any(&st.http, &st.data_dir, &its, "up").await
+            {
+                Ok(summary) => format!("Bukti metrik (PromQL `up`): {summary}\n"),
+                Err(e) => format!("Bukti metrik tidak tersedia: {e}\n"),
             }
-            None => String::new(),
         }
     };
     // bukti log dari Loki (opsional) — label + rentang waktu insiden
     let log_evidence = {
-        let it = {
+        let its = {
             let conn = st.db.lock().unwrap();
-            crate::integrations::by_type(&conn, "loki")
+            crate::integrations::all_by_type(&conn, "loki")
         };
-        match it {
-            Some(it) => {
-                let selector = format!(r#"{{job=~".+"}}"#);
-                match crate::integrations::loki_query(
-                    &st.http,
-                    &st.data_dir,
-                    &it,
-                    &selector,
-                    window_start,
-                    crate::db::now(),
-                )
-                .await
-                {
-                    Ok(logs) => format!("Bukti log (LogQL {selector}):\n{logs}\n"),
-                    Err(e) => format!("Bukti log tidak tersedia: {e}\n"),
-                }
+        if its.is_empty() {
+            String::new()
+        } else {
+            let selector = format!(r#"{{job=~".+"}}"#);
+            match crate::integrations::loki_query_any(
+                &st.http,
+                &st.data_dir,
+                &its,
+                &selector,
+                window_start,
+                crate::db::now(),
+            )
+            .await
+            {
+                Ok(logs) => format!("Bukti log (LogQL {selector}):\n{logs}\n"),
+                Err(e) => format!("Bukti log tidak tersedia: {e}\n"),
             }
-            None => String::new(),
         }
     };
     // konteks deployment (Docker) — kandidat perubahan untuk analisis

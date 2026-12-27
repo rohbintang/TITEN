@@ -106,6 +106,11 @@ CREATE TABLE IF NOT EXISTS audit_log(
 CREATE INDEX IF NOT EXISTS idx_alerts_fp ON alerts(fingerprint, status);
 CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents(status);
 CREATE INDEX IF NOT EXISTS idx_events_incident ON incident_events(incident_id);
+CREATE INDEX IF NOT EXISTS idx_alerts_received ON alerts(received_at);
+CREATE INDEX IF NOT EXISTS idx_alerts_group ON alerts(group_id);
+CREATE INDEX IF NOT EXISTS idx_groups_key ON alert_groups(group_key, created_at);
+CREATE INDEX IF NOT EXISTS idx_groups_incident ON alert_groups(incident_id);
+CREATE INDEX IF NOT EXISTS idx_incidents_created ON incidents(created_at);
 "#;
 
 pub fn setting(conn: &Connection, key: &str, default: &str) -> String {
@@ -119,4 +124,55 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) {
         params![key, value],
     )
     .ok();
+}
+
+/// Hapus alert/insiden lebih tua dari retensi (epoch detik). Panggil berkala dari health_loop.
+pub fn purge_old(conn: &Connection, retention_days: i64) -> rusqlite::Result<usize> {
+    let cutoff = now() - retention_days.max(0) * 86400;
+    let old_inc = "incident_id IN (SELECT id FROM incidents WHERE created_at < ?1)";
+    let mut n = conn.execute(&format!("DELETE FROM incident_events WHERE {old_inc}"), [cutoff])?;
+    n += conn.execute(&format!("DELETE FROM ai_analyses WHERE {old_inc}"), [cutoff])?;
+    n += conn.execute(
+        &format!("DELETE FROM alert_groups WHERE created_at < ?1 OR {old_inc}"),
+        [cutoff],
+    )?;
+    n += conn.execute("DELETE FROM alerts WHERE received_at < ?1", [cutoff])?;
+    n += conn.execute("DELETE FROM incidents WHERE created_at < ?1", [cutoff])?;
+    Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn purge_old_hapus_data_lama_saja() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let old = now() - 100 * 86400;
+        let fresh = now();
+        for (sql, p) in [
+            ("INSERT INTO incidents(id,title,status,severity,created_at) VALUES(1,'lama','open','high',?1)", old),
+            ("INSERT INTO incidents(id,title,status,severity,created_at) VALUES(2,'baru','open','high',?1)", fresh),
+            ("INSERT INTO incident_events(incident_id,kind,occurred_at,summary) VALUES(1,'alert',?1,'x')", old),
+            ("INSERT INTO ai_analyses(incident_id,created_at,model,result_json) VALUES(1,?1,'m','{}')", old),
+            ("INSERT INTO alert_groups(id,group_key,created_at,incident_id) VALUES(1,'g-lama',?1,1)", old),
+            ("INSERT INTO alert_groups(id,group_key,created_at,incident_id) VALUES(2,'g-baru',?1,2)", fresh),
+            ("INSERT INTO alerts(fingerprint,source,alertname,severity,labels_json,status,received_at,group_id) VALUES('f1','web','A','high','{}','firing',?1,1)", old),
+            ("INSERT INTO alerts(fingerprint,source,alertname,severity,labels_json,status,received_at,group_id) VALUES('f2','web','B','high','{}','firing',?1,2)", fresh),
+        ] {
+            conn.execute(sql, params![p]).unwrap();
+        }
+
+        purge_old(&conn, 90).unwrap();
+
+        let cnt = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(cnt("SELECT COUNT(*) FROM incidents"), 1);
+        assert_eq!(cnt("SELECT COUNT(*) FROM incident_events"), 0);
+        assert_eq!(cnt("SELECT COUNT(*) FROM ai_analyses"), 0);
+        assert_eq!(cnt("SELECT COUNT(*) FROM alert_groups"), 1);
+        assert_eq!(cnt("SELECT COUNT(*) FROM alert_groups WHERE id=2"), 1);
+        assert_eq!(cnt("SELECT COUNT(*) FROM alerts"), 1);
+        assert_eq!(cnt("SELECT COUNT(*) FROM alerts WHERE fingerprint='f2'"), 1);
+    }
 }
