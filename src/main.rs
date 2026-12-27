@@ -52,12 +52,23 @@ async fn main() {
         .route("/users", get(web::users_page).post(web::user_create))
         .route("/webhook/alertmanager", post(web::webhook_alertmanager))
         .route("/healthz", get(|| async { "ok" }))
+        .layer(axum::middleware::from_fn(no_cache))
         .with_state(state);
 
     let addr = std::env::var("TITEN_ADDR").unwrap_or_else(|_| "127.0.0.1:8800".into());
     let listener = tokio::net::TcpListener::bind(&addr).await.expect("bind alamat");
     println!("TITEN listening on http://{addr}");
     axum::serve(listener, app).await.expect("serve");
+}
+
+/// HTML tidak boleh di-cache browser — perubahan UI/UX harus langsung terlihat.
+async fn no_cache(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    let mut resp = next.run(req).await;
+    resp.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        "no-store, must-revalidate".parse().unwrap(),
+    );
+    resp
 }
 
 async fn health_loop(st: Arc<AppState>) {
