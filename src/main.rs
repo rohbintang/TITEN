@@ -51,6 +51,7 @@ async fn main() {
         .route("/integrations/{id}/disable", post(web::integration_disable))
         .route("/users", get(web::users_page).post(web::user_create))
         .route("/webhook/alertmanager", post(web::webhook_alertmanager))
+        .route("/static/app.css", get(web::app_css))
         .route("/healthz", get(|| async { "ok" }))
         .layer(axum::middleware::from_fn(no_cache))
         .with_state(state);

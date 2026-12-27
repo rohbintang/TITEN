@@ -5,6 +5,8 @@ use axum::Form;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use askama::Template;
+
 use crate::AppState;
 
 pub type S = Arc<AppState>;
@@ -21,7 +23,7 @@ pub fn fmt_ts(secs: i64) -> String {
     let secs = secs + 7 * 3600; // WIB = UTC+7
     let days = secs.div_euclid(86400);
     let rem = secs.rem_euclid(86400);
-    let (h, mi, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let (h, mi, _s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
     let z = days + 719468;
     let era = z.div_euclid(146097);
     let doe = z.rem_euclid(146097);
@@ -48,84 +50,7 @@ fn f<'a>(m: &'a HashMap<String, String>, k: &str) -> &'a str {
     m.get(k).map(|s| s.as_str()).unwrap_or("")
 }
 
-const CSS: &str = r#":root{--bg:#f6f9fc;--panel:#ffffff;--panel2:#f6f9fc;--line:#e5edf5;--line2:#d4dee9;--navy:#061b31;--label:#273951;--body:#52647b;--acc:#533afd;--acc-h:#4434d4;--acc-soft:#b9b9f9;--acc-tint:rgba(83,58,253,0.05);--dark:#1c1e54;--ok:#15be53;--ok-text:#0f7c37;--ok-bg:rgba(21,190,83,0.16);--ok-bd:rgba(21,190,83,0.4);--bad:#ea2261;--bad-text:#c2255c;--bad-bg:rgba(234,34,97,0.10);--bad-bd:rgba(234,34,97,0.32);--warn-text:#8a5a20;--warn-bg:rgba(155,104,41,0.12);--warn-bd:rgba(155,104,41,0.35);--info-text:#22649a;--info-bg:rgba(43,145,223,0.10);--info-bd:rgba(43,145,223,0.3);--sh-1:0px 1px 3px rgba(23,23,23,0.06);--sh-2:0px 2px 6px rgba(50,50,93,0.08),0px 14px 32px -18px rgba(50,50,93,0.22)}
-*{box-sizing:border-box}
-body{margin:0;font-family:'Source Sans 3',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--label);line-height:1.5;font-size:15px;font-weight:400}
-code,pre{font-family:'Source Code Pro',ui-monospace,SFMono-Regular,Menlo,monospace}
-.shell{display:flex;min-height:100vh}
-aside{width:224px;flex-shrink:0;background:var(--panel);border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
-.brand{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600;letter-spacing:-0.2px;color:var(--navy);padding:6px 10px 22px}
-.logo{width:22px;height:22px;border-radius:4px;background:var(--acc)}
-aside nav{display:flex;flex-direction:column;gap:2px}
-aside nav a{color:var(--label);text-decoration:none;padding:8px 10px;border-radius:5px;font-size:13.5px;font-weight:400}
-aside nav a:hover{background:var(--panel2);color:var(--navy);text-decoration:none}
-aside nav a.active{background:var(--acc-tint);color:var(--acc);font-weight:500}
-.side-foot{margin-top:auto;border-top:1px solid var(--line);padding:14px 10px 0;font-size:13px;color:var(--label)}
-.content{flex:1;min-width:0;display:flex;flex-direction:column}
-.topbar{display:flex;align-items:center;gap:16px;padding:15px 30px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5}
-.topbar h1{margin:0;font-size:19px;font-weight:400;letter-spacing:-0.4px;color:var(--navy)}
-main{padding:26px 30px 44px;width:100%;max-width:1180px}
-h2{font-size:15px;font-weight:500;letter-spacing:-0.2px;color:var(--navy);margin:24px 0 10px}
-.dim{color:var(--body);font-size:13px}
-.sub{color:var(--body);font-size:12px;margin-top:2px;font-variant-numeric:tabular-nums}
-code{background:var(--panel2);border:1px solid var(--line);padding:1px 5px;border-radius:4px;font-size:11.5px;color:var(--navy)}
-pre{background:#0a2540;color:#cfe0f0;border-radius:6px;padding:15px 17px;overflow:auto;font-size:11.5px;line-height:1.8}
-a{color:var(--acc);text-decoration:none} a:hover{text-decoration:underline}
-table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px;background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden;font-variant-numeric:tabular-nums}
-th{color:var(--body);font-weight:500;text-align:left;font-size:11px;letter-spacing:.01em;background:#fbfcfe}
-th,td{padding:7px 13px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}
-td:first-child{white-space:normal}
-td.wrap{white-space:normal}
-tr:last-child td{border-bottom:0}
-tr:hover td{background:#fbfcfe}
-.badge{display:inline-block;padding:1px 7px;border-radius:4px;font-size:10.5px;font-weight:500;letter-spacing:.02em;border:1px solid transparent}
-.badge.ok{background:var(--ok-bg);color:var(--ok-text);border-color:var(--ok-bd)}
-.badge.bad{background:var(--bad-bg);color:var(--bad-text);border-color:var(--bad-bd)}
-.badge.warn{background:var(--warn-bg);color:var(--warn-text);border-color:var(--warn-bd)}
-.badge.info{background:var(--info-bg);color:var(--info-text);border-color:var(--info-bd)}
-.chips{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 16px}
-.chip{padding:5px 11px;border-radius:4px;border:1px solid var(--line2);background:var(--panel);color:var(--label);font-size:12px;font-weight:500;text-decoration:none}
-.chip:hover{background:var(--panel2);color:var(--navy);text-decoration:none}
-.chip.active{background:var(--acc);border-color:var(--acc);color:#fff}
-button{cursor:pointer;background:var(--panel);color:var(--label);border:1px solid var(--line2);padding:6px 13px;border-radius:4px;font-family:inherit;font-size:13px;font-weight:500;box-shadow:var(--sh-1)}
-button:hover{background:var(--panel2);filter:none}
-form.block button,form button[type=submit],details form button{background:var(--acc);border-color:var(--acc);color:#fff;box-shadow:rgba(50,50,93,0.25) 0 1px 3px,rgba(0,0,0,0.1) 0 1px 2px}
-form.block button:hover,form button[type=submit]:hover,details form button:hover{background:var(--acc-h);border-color:var(--acc-h)}
-button[name=skip]{background:var(--panel);color:var(--label);border-color:var(--line2);box-shadow:var(--sh-1)}
-.side-foot button{padding:3px 9px;font-size:11.5px}
-input,select,textarea{background:var(--panel);border:1px solid var(--line2);color:var(--navy);padding:7px 10px;border-radius:4px;font-family:inherit;font-size:13.5px;width:min(100%,260px)}
-textarea{width:min(100%,380px)}
-input:focus,select:focus,textarea:focus{outline:0;border-color:var(--acc);box-shadow:0 0 0 3px rgba(83,58,253,0.15)}
-label{display:inline-flex;flex-direction:column;gap:5px;font-size:12.5px;font-weight:500;color:var(--label);margin:6px 0}
-form.block{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:18px 20px;margin:10px 0;box-shadow:var(--sh-1)}
-form.block p{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:2px 0}
-form.inline{display:inline-block;margin:2px}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:14px;margin:6px 0 18px}
-.stat{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:17px 19px;display:flex;flex-direction:column;gap:6px;box-shadow:var(--sh-2)}
-.stat-label{color:var(--body);font-size:11px;font-weight:500;letter-spacing:.01em}
-.stat-value{font-size:29px;font-weight:400;letter-spacing:-0.6px;line-height:1.15;color:var(--navy);font-variant-numeric:tabular-nums}
-.stat-value.ok{color:var(--ok-text)} .stat-value.bad{color:var(--bad-text)} .stat-value.warn{color:var(--warn-text)}
-.stat-sub{color:var(--body);font-size:12.5px;font-variant-numeric:tabular-nums}
-.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px;margin-bottom:14px}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:19px 21px;min-width:0;box-shadow:var(--sh-1)}
-.panel h2{margin:2px 0 12px}
-.card{background:#fbfcfe;border:1px solid var(--line);border-radius:5px;padding:13px 15px;margin:8px 0}
-.msg{background:var(--ok-bg);color:var(--ok-text);border:1px solid var(--ok-bd);border-left:3px solid var(--ok);padding:9px 13px;border-radius:4px;font-size:13px}
-.err{background:var(--bad-bg);color:var(--bad-text);border:1px solid var(--bad-bd);border-left:3px solid var(--bad);padding:9px 13px;border-radius:4px;font-size:13px}
-.btn-link{display:inline-block;background:var(--acc);color:#fff;padding:6px 13px;border-radius:4px;font-size:13px;font-weight:500;text-decoration:none;margin-top:8px;box-shadow:rgba(50,50,93,0.25) 0 1px 3px,rgba(0,0,0,0.1) 0 1px 2px}
-.btn-link:hover{background:var(--acc-h);text-decoration:none}
-.chart-axis{display:flex;justify-content:space-between;font-size:10.5px;color:var(--body);margin-top:4px;font-variant-numeric:tabular-nums}
-details{margin:10px 0;border:1px solid var(--line);border-radius:6px;padding:11px 15px;background:var(--panel)}
-td details{border:0;background:transparent;padding:0;margin:0;display:inline-block}
-summary{cursor:pointer;font-weight:500;font-size:13px;color:var(--navy)}
-.donut{width:112px;height:112px;border-radius:50%;position:relative;margin:6px 0 10px}
-.donut::after{content:'';position:absolute;inset:24%;background:var(--panel);border-radius:50%}
-.legend{display:flex;gap:16px;font-size:12.5px;color:var(--body);flex-wrap:wrap}
-.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px}
-.auth{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px}
-.auth .brand{padding:0}
-.auth .box{width:min(620px,100%);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:30px 32px;box-shadow:rgba(50,50,93,0.25) 0 30px 45px -30px,rgba(0,0,0,0.1) 0 18px 36px -18px}
-@media(max-width:820px){.shell{flex-direction:column}aside{width:100%;height:auto;position:static;flex-direction:row;flex-wrap:wrap;align-items:center}aside nav{flex-direction:row;flex-wrap:wrap}.side-foot{margin:0 0 0 auto;border:0;padding:0}}"#;
+const CSS: &str = include_str!("../assets/app.css");
 
 /// Batang histogram sederhana (viewBox 0..100, lebar persen) — tanpa library chart.
 fn bar_chart(vals: &[i64]) -> String {
@@ -138,7 +63,7 @@ fn bar_chart(vals: &[i64]) -> String {
         if *v == 0 {
             // bucket kosong = tick tipis warna redup, bukan batang palsu
             bars.push_str(&format!(
-                "<rect x='{:.2}' y='98.6' width='{:.2}' height='1.4' fill='#e5e7eb'/>",
+                "<rect x='{:.2}' y='98.6' width='{:.2}' height='1.4' fill='#e4e4e7'/>",
                 x + bw * 0.15,
                 bw * 0.7
             ));
@@ -146,7 +71,7 @@ fn bar_chart(vals: &[i64]) -> String {
         }
         let h = (*v as f32 / max as f32) * 92.0;
         bars.push_str(&format!(
-            "<rect x='{:.2}' y='{:.2}' width='{:.2}' height='{:.2}' fill='#533afd' rx='1.2'><title>{} alert</title></rect>",
+            "<rect x='{:.2}' y='{:.2}' width='{:.2}' height='{:.2}' fill='#6d28d9' rx='1.2'><title>{} alert</title></rect>",
             x + bw * 0.15,
             100.0 - h,
             bw * 0.7,
@@ -156,56 +81,6 @@ fn bar_chart(vals: &[i64]) -> String {
     }
     format!(
         "<svg viewBox='0 0 100 100' preserveAspectRatio='none' style='width:100%;height:120px'>{bars}</svg>"
-    )
-}
-
-fn page(title: &str, user: Option<&crate::security::User>, body: &str) -> String {
-    let shell = match user {
-        Some(u) => {
-            let active = |label: &str| {
-                if title.starts_with(label) {
-                    " class=\"active\""
-                } else {
-                    ""
-                }
-            };
-            let admin_links = if u.role == "admin" {
-                format!(
-                    "<a href=\"/integrations\"{}>Integrasi</a><a href=\"/users\"{}>Pengguna</a>",
-                    active("Integrasi"),
-                    active("Pengguna")
-                )
-            } else {
-                String::new()
-            };
-            format!(
-                r#"<div class="shell"><aside>
-<div class="brand"><span class="logo"></span>TITEN</div>
-<nav><a href="/dashboard"{d}>Dashboard</a><a href="/alerts"{a}>Alert</a><a href="/incidents"{i}>Insiden</a>{admin}</nav>
-<div class="side-foot">{user} · <form class="inline" method="post" action="/logout"><button>Keluar</button></form></div>
-</aside><div class="content"><header class="topbar"><h1>{title}</h1></header><main>{body}</main></div></div>"#,
-                d = active("Dashboard"),
-                a = active("Alert"),
-                i = active("Insiden"),
-                admin = admin_links,
-                user = esc(&u.username),
-                title = esc(title),
-                body = body
-            )
-        }
-        None => format!(
-            r#"<div class="auth"><div class="brand"><span class="logo"></span>TITEN</div><div class="box">{body}</div></div>"#
-        ),
-    };
-    format!(
-        r#"<!doctype html><html lang="id"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{} — TITEN</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@300;400;500;600&family=Source+Code+Pro:wght@400;500;700&display=swap" rel="stylesheet">
-<style>{CSS}</style></head><body>{shell}</body></html>"#,
-        esc(title)
     )
 }
 
@@ -224,25 +99,15 @@ fn admin_only(u: &crate::security::User) -> Result<(), Response> {
     } else {
         Err((
             StatusCode::FORBIDDEN,
-            Html(page(
-                "Tidak diizinkan",
-                Some(u),
-                "<p class='err'>Halaman ini hanya dapat diakses oleh admin.</p>",
-            )),
+            render(ErrorTpl {
+                title: "Tidak diizinkan".into(),
+                user: u.clone(),
+                active: String::new(),
+                msg: "Halaman ini hanya dapat diakses oleh admin.".into(),
+            }),
         )
             .into_response())
     }
-}
-
-fn notices(q: &HashMap<String, String>) -> String {
-    let mut out = String::new();
-    if let Some(m) = q.get("msg") {
-        out.push_str(&format!("<p class='msg'>{}</p>", esc(m)));
-    }
-    if let Some(e) = q.get("err") {
-        out.push_str(&format!("<p class='err'>{}</p>", esc(e)));
-    }
-    out
 }
 
 /// Label alert yang menjadi sumber insiden (digabung dari semua alert satu grup).
@@ -365,16 +230,7 @@ pub async fn login_get(State(st): State<S>, headers: HeaderMap) -> Response {
             return Redirect::to("/dashboard").into_response();
         }
     }
-    Html(page(
-        "Masuk",
-        None,
-        r#"<h1>Masuk ke TITEN</h1>
-<form class="block" method="post" action="/login">
-<p><label>Username <input name="username" required></label></p>
-<p><label>Password <input name="password" type="password" required></label></p>
-<p><button>Masuk</button></p></form>"#,
-    ))
-    .into_response()
+    render(LoginTpl { title: "Masuk".into(), err: None })
 }
 
 pub async fn login_post(
@@ -412,16 +268,10 @@ pub async fn login_post(
             );
             resp
         }
-        None => Html(page(
-            "Masuk",
-            None,
-            r#"<h1>Masuk ke TITEN</h1><p class="err">Username atau password salah.</p>
-<form class="block" method="post" action="/login">
-<p><label>Username <input name="username" required></label></p>
-<p><label>Password <input name="password" type="password" required></label></p>
-<p><button>Masuk</button></p></form>"#,
-        ))
-        .into_response(),
+        None => render(LoginTpl {
+            title: "Masuk".into(),
+            err: Some("Username atau password salah.".into()),
+        }),
     }
 }
 
@@ -455,16 +305,11 @@ pub async fn setup_get(
         }
     }
     let host = host_of(&headers);
-    let body = {
+    let tpl = {
         let conn = st.db.lock().unwrap();
-        wizard_step(&conn, step, &host)
+        setup_tpl(&conn, step, &host)
     };
-    Html(page(
-        &format!("Setup — Langkah {step}/6"),
-        None,
-        &body,
-    ))
-    .into_response()
+    render(tpl)
 }
 
 fn host_of(headers: &HeaderMap) -> String {
@@ -480,76 +325,17 @@ fn host_of(headers: &HeaderMap) -> String {
     format!("{proto}://{host}")
 }
 
-fn wizard_step(conn: &rusqlite::Connection, step: u8, host: &str) -> String {
-    let head = |s: &str| format!("<h1>Setup TITEN — {s}</h1>");
-    match step {
-        1 => format!(
-            "{}<p>Selamat datang di TITEN. Platform ini membantu Anda memahami infrastruktur melalui data monitoring yang sudah ada. Mulai dengan membuat akun admin.</p>
-<form class='block' method='post' action='/setup'><input type='hidden' name='step' value='1'>
-<p><label>Username admin <input name='username' required minlength='3'></label></p>
-<p><label>Password admin (min. 8 karakter) <input name='password' type='password' required minlength='8'></label></p>
-<p><button>Lanjut</button></p></form>",
-            head("Welcome")
-        ),
-        2 => format!(
-            "{}<p>Hubungkan Prometheus agar TITEN dapat membaca data metrik Anda (akses read-only). Isi URL Prometheus, misalnya <code>http://prometheus:9090</code>.</p>
-<form class='block' method='post' action='/setup'><input type='hidden' name='step' value='2'>
-<p><label>URL Prometheus <input name='url' type='url' required placeholder='http://prometheus:9090'></label></p>
-<p><label>Kredensial (opsional, format <code>user:pass</code> atau token) <input name='credential'></label></p>
-<p><button>Simpan & Lanjut</button> <button name='skip' value='1' formnovalidate>Lewati</button></p></form>",
-            head("Connect Prometheus")
-        ),
-        3 => format!(
-            "{}<p>Hubungkan Loki (opsional) agar TITEN dapat membaca log untuk investigasi. Boleh dilewati.</p>
-<form class='block' method='post' action='/setup'><input type='hidden' name='step' value='3'>
-<p><label>URL Loki <input name='url' type='url' placeholder='http://loki:3100'></label></p>
-<p><label>Kredensial (opsional) <input name='credential'></label></p>
-<p><button>Simpan & Lanjut</button> <button name='skip' value='1' formnovalidate>Lewati</button></p></form>",
-            head("Connect Loki (opsional)")
-        ),
-        4 => format!(
-            "{}<p>Arahkan Alertmanager ke TITEN agar alert diterima dan dikelompokkan menjadi insiden. Salin konfigurasi berikut ke <code>alertmanager.yml</code> Anda, lalu isi URL Alertmanager untuk uji koneksi.</p>
-<pre>{}</pre>
-<form class='block' method='post' action='/setup'><input type='hidden' name='step' value='4'>
-<p><label>URL Alertmanager <input name='url' type='url' placeholder='http://alertmanager:9093'></label></p>
-<p><button>Simpan & Lanjut</button> <button name='skip' value='1' formnovalidate>Lewati</button></p></form>",
-            head("Configure Alertmanager webhook"),
-            esc(&format!(
-                "receivers:\n  - name: 'titen'\n    webhook_configs:\n      - url: '{host}/webhook/alertmanager'\n\nroute:\n  receiver: 'titen'"
-            ))
-        ),
-        5 => {
-            let mut tests = String::new();
-            for it in crate::integrations::list(conn) {
-                let status = match it.health_status.as_str() {
-                    "ok" => "<span class='badge ok'>terhubung</span>",
-                    "bad" => "<span class='badge bad'>bermasalah</span>",
-                    _ => "<span class='badge info'>belum diuji</span>",
-                };
-                tests.push_str(&format!(
-                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                    esc(&it.name),
-                    esc(&it.kind),
-                    status,
-                    esc(it.last_error.as_deref().unwrap_or("-")),
-                ));
-            }
-            if tests.is_empty() {
-                tests = "<tr><td colspan='4'>Belum ada integrasi yang dikonfigurasi — tidak masalah, Anda dapat menambahkannya nanti.</td></tr>".into();
-            }
-            format!(
-                "{}<p>Uji koneksi integrasi yang sudah dikonfigurasi.</p>
-<table><tr><th>Nama</th><th>Jenis</th><th>Status</th><th>Keterangan</th></tr>{}</table>
-<p><form class='inline' method='post' action='/setup'><input type='hidden' name='step' value='5'><button>Uji ulang semua & Lanjut</button></form></p>",
-                head("Test integrations"),
-                tests
-            )
-        }
-        _ => format!(
-            "{}<p>Setup selesai. TITEN siap digunakan: dashboard, alert, insiden, dan laporan tersedia di menu. Integrasi dapat diubah kapan saja melalui halaman Integrasi.</p>
-<form method='post' action='/setup'><input type='hidden' name='step' value='6'><button>Selesai</button></form>",
-            head("Finish setup")
-        ),
+fn setup_tpl(conn: &rusqlite::Connection, step: u8, host: &str) -> SetupTpl {
+    let items: Vec<IntegrationRow> = if step == 5 {
+        crate::integrations::list(conn).iter().map(IntegrationRow::from).collect()
+    } else {
+        Vec::new()
+    };
+    SetupTpl {
+        title: format!("Setup — Langkah {step}/6"),
+        step,
+        host: host.to_string(),
+        items,
     }
 }
 
@@ -690,7 +476,7 @@ pub async fn dashboard(State(st): State<S>, headers: HeaderMap) -> Response {
         }
     };
 
-    let (stats, buckets, inc_rows, recs, tech) = {
+    let (health_cls, health_txt, inc_list, active, critical, total_alerts, unacked, unanalyzed, buckets, recent) = {
         let conn = st.db.lock().unwrap();
         let now = crate::db::now();
         let active: i64 = conn
@@ -742,120 +528,71 @@ pub async fn dashboard(State(st): State<S>, headers: HeaderMap) -> Response {
         } else {
             ("ok", "Sehat")
         };
-        let stats = format!(
-            "<div class='stats'>
-<div class='stat'><span class='stat-label'>Kesehatan infrastruktur</span><span class='stat-value {health_cls}'>{health_txt}</span><span class='stat-sub'>{critical} alert kritis aktif</span></div>
-<div class='stat'><span class='stat-label'>Insiden aktif</span><span class='stat-value'>{active}</span><span class='stat-sub'>{unanalyzed} belum dianalisis</span></div>
-<div class='stat'><span class='stat-label'>Alert kritis</span><span class='stat-value {}'>{critical}</span><span class='stat-sub'>{unacked} belum ditangani</span></div>
-<div class='stat'><span class='stat-label'>Alert 24 jam terakhir</span><span class='stat-value'>{recent}</span><span class='stat-sub'>total {total_alerts} alert tercatat</span></div>
-</div>",
-            if critical > 0 { "bad" } else { "ok" }
-        );
-
-        let mut recs = String::new();
-        if unacked > 0 {
-            recs.push_str(&format!(
-                "<li><a href='/alerts'>{unacked} alert belum ditangani</a> — periksa dan acknowledge agar tidak terlewat.</li>"
-            ));
-        }
-        if unanalyzed > 0 {
-            recs.push_str(&format!(
-                "<li><a href='/incidents'>{unanalyzed} insiden belum dianalisis</a> — jalankan analisis RCA dari halaman insiden.</li>"
-            ));
-        }
-        if recs.is_empty() {
-            recs = "<li>Tidak ada tindakan yang mendesak saat ini.</li>".into();
-        }
-
-        let mut inc_html = String::from("<table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Dibuat</th></tr>");
-        for i in crate::incidents::list(&conn).iter().take(6) {
-            inc_html.push_str(&format!(
-                "<tr><td><a href='/incidents/{}'>{}</a></td><td><span class='badge info'>{}</span></td><td><span class='badge {}'>{}</span></td><td>{}</td></tr>",
-                i.id,
-                esc(&i.title),
-                esc(&i.status),
-                if i.severity == "critical" { "bad" } else if i.severity == "warning" { "warn" } else { "info" },
-                esc(&i.severity),
-                esc(&fmt_ts(i.created_at)),
-            ));
-        }
-        inc_html.push_str("</table>");
-        let inc_html = if inc_html.contains("<tr><td>") {
-            inc_html
-        } else {
-            "<p class='dim'>Belum ada insiden.</p>".to_string()
-        };
-        let inc_rows = inc_html;
-
-        let tech = format!(
-            "<details><summary>Detail teknis</summary><p>Query yang digunakan: <code>up</code> (Prometheus), endpoint <code>/api/v1/targets</code>. Jumlah alert di database: {total_alerts}.</p></details>"
-        );
-        (stats, buckets, inc_rows, recs, tech)
+        let inc_list: Vec<IncidentRow> = crate::incidents::list(&conn)
+            .iter()
+            .take(6)
+            .map(IncidentRow::from)
+            .collect();
+        (
+            health_cls,
+            health_txt,
+            inc_list,
+            active,
+            critical,
+            total_alerts,
+            unacked,
+            unanalyzed,
+            buckets,
+            recent,
+        )
     };
 
-    let chart = format!(
-        "<section class='panel'><h2>Alert 24 jam terakhir</h2>{}<div class='chart-axis'><span>24 jam lalu</span><span>12 jam lalu</span><span>sekarang</span></div><p class='dim'>{} alert dalam 24 jam · puncak {} alert/jam</p></section>",
-        bar_chart(&buckets),
-        buckets.iter().sum::<i64>(),
-        buckets.iter().copied().max().unwrap_or(0)
-    );
+    let chart_svg = bar_chart(&buckets);
+    let chart_peak = buckets.iter().copied().max().unwrap_or(0);
 
     // panel kesehatan host + tabel target
-    let (hosts_panel, health_panel) = match &targets {
-        None => (
-            "<section class='panel'><h2>Host yang dipantau</h2><p class='dim'>Belum tersambung — hubungkan Prometheus untuk melihat host dan kesehatan layanan.</p><a class='btn-link' href='/integrations'>Hubungkan Prometheus</a></section>".to_string(),
-            "<section class='panel'><h2>Kesehatan host</h2><p class='dim'>Belum ada sumber data host.</p></section>".to_string(),
-        ),
-        Some(Err(e)) => (
-            format!(
-                "<section class='panel'><h2>Host yang dipantau</h2><p class='err'>{}</p></section>",
-                esc(e)
-            ),
-            "<section class='panel'><h2>Kesehatan host</h2><p class='err'>Prometheus tidak dapat dihubungi.</p></section>".to_string(),
-        ),
+    let (hosts_missing, hosts_err, hosts, up, down, donut_svg) = match &targets {
+        None => (true, None, Vec::new(), 0, 0, String::new()),
+        Some(Err(e)) => (false, Some(e.clone()), Vec::new(), 0, 0, String::new()),
         Some(Ok(t)) => {
             let up = t.iter().filter(|(_, _, h)| h == "up").count();
             let down = t.len() - up;
-            if t.is_empty() {
-                (
-                    "<section class='panel'><h2>Host yang dipantau</h2><p class='dim'>Prometheus belum melaporkan target aktif.</p></section>".to_string(),
-                    "<section class='panel'><h2>Kesehatan host</h2><p class='dim'>Belum ada target.</p></section>".to_string(),
-                )
-            } else {
-                let total = t.len() as f32;
-                let pct = up as f32 / total * 100.0;
-                let mut rows = String::from("<table><tr><th>Host</th><th>Pekerjaan</th><th>Kesehatan</th></tr>");
-                for (instance, job, health) in t.iter().take(50) {
-                    let badge = if health == "up" {
-                        "<span class='badge ok'>sehat</span>"
-                    } else {
-                        "<span class='badge bad'>bermasalah</span>"
-                    };
-                    rows.push_str(&format!(
-                        "<tr><td>{}</td><td>{}</td><td>{badge}</td></tr>",
-                        esc(instance),
-                        esc(job)
-                    ));
-                }
-                rows.push_str("</table>");
-                let hosts_panel = format!("<section class='panel'><h2>Host yang dipantau</h2>{rows}</section>");
-                let health_panel = format!(
-                    "<section class='panel'><h2>Kesehatan host</h2>
-<div class='donut' style='background:conic-gradient(var(--ok) 0 {pct:.1}%, var(--bad) {pct:.1}% 100%)'></div>
-<div class='legend'><span><span class='dot' style='background:var(--ok)'></span>{up} sehat</span><span><span class='dot' style='background:var(--bad)'></span>{down} bermasalah</span></div></section>"
-                );
-                (hosts_panel, health_panel)
-            }
+            let pct = if t.is_empty() { 0.0 } else { up as f32 / t.len() as f32 * 100.0 };
+            let hosts = t
+                .iter()
+                .take(50)
+                .map(|(instance, job, h)| HostRow {
+                    instance: instance.clone(),
+                    job: job.clone(),
+                    up: h == "up",
+                })
+                .collect();
+            (false, None, hosts, up, down, donut(pct))
         }
     };
-    let recs_panel = format!("<section class='panel'><h2>Tindakan yang disarankan</h2><ul>{recs}</ul></section>");
 
-    let body = format!(
-        "{stats}{recs_panel}<div class='panels'>{chart}{health_panel}</div>
-<div class='panels'><section class='panel'><h2>Insiden terbaru</h2>{inc_rows}</section>{hosts_panel}</div>{tech}"
-    );
-
-    Html(page("Dashboard", Some(&u), &body)).into_response()
+    render(DashboardTpl {
+        title: "Dashboard".into(),
+        user: u.clone(),
+        active: "dashboard".into(),
+        health_cls: health_cls.into(),
+        health_txt: health_txt.into(),
+        critical,
+        active_inc: active,
+        unanalyzed,
+        unacked,
+        recent,
+        total_alerts,
+        chart_svg,
+        chart_peak,
+        inc_rows: inc_list,
+        hosts_missing,
+        hosts_err,
+        hosts,
+        up,
+        down,
+        donut: donut_svg,
+    })
 }
 
 // ---------- alert ----------
@@ -915,72 +652,40 @@ pub async fn alerts_page(
             cnt("WHERE a.acknowledged_at IS NOT NULL"),
         ]
     };
-    let chip = |key: &str, label: &str, n: i64| {
-        format!(
-            "<a class='chip{}' href='/alerts?f={}'>{} ({n})</a>",
-            if filter == key { " active" } else { "" },
-            key,
-            label
-        )
-    };
-    let mut body = format!(
-        "<div class='chips'>{}</div><table><tr><th>Alert</th><th>Severity</th><th>Status</th><th>Diterima</th><th>Aksi</th></tr>",
-        chip("semua", "Semua", counts[0])
-            + &chip("belum", "Belum ditangani", counts[1])
-            + &chip("kritis", "Kritis", counts[2])
-            + &chip("selesai", "Sudah ditangani", counts[3])
-    );
-    for (id, name, sev, labels, status, received, ack, inc_id) in &rows {
-        let badge = match sev.as_str() {
-            "critical" => "<span class='badge bad'>critical</span>",
-            "warning" => "<span class='badge warn'>warning</span>",
-            _ => "<span class='badge info'>info</span>",
-        };
-        // host/pekerjaan langsung terlihat untuk triage (tanpa buka labels)
-        let meta: Vec<String> = {
-            let v: serde_json::Value = serde_json::from_str(labels).unwrap_or_default();
-            ["instance", "job", "container", "pod"]
-                .iter()
-                .filter_map(|k| v[*k].as_str().map(|s| esc(s)))
-                .collect()
-        };
-        let meta = if meta.is_empty() {
-            String::new()
-        } else {
-            format!("<div class='sub'>{}</div>", meta.join(" · "))
-        };
-        let status_badge = if status == "firing" {
-            "<span class='badge bad'>firing</span>"
-        } else {
-            "<span class='badge ok'>resolved</span>"
-        };
-        let ack_badge = if ack.is_some() {
-            " <span class='badge ok'>ditangani</span>"
-        } else {
-            " <span class='badge warn'>belum ditangani</span>"
-        };
-        let mut aksi = if ack.is_some() {
-            String::new()
-        } else {
-            format!("<form class='inline' method='post' action='/alerts/{id}/ack'><button>Acknowledge</button></form>")
-        };
-        if let Some(inc) = inc_id {
-            aksi.push_str(&format!(
-                " <a class='chip' href='/incidents/{inc}'>Buka insiden #{inc}</a>"
-            ));
-        }
-        body.push_str(&format!(
-            "<tr><td><b>{}</b>{meta}<details><summary>labels</summary><code>{}</code></details></td><td>{badge}</td><td>{status_badge}{ack_badge}</td><td>{}</td><td>{aksi}</td></tr>",
-            esc(name),
-            esc(labels),
-            esc(&fmt_ts(*received)),
-        ));
-    }
-    if rows.is_empty() {
-        body.push_str("<tr><td colspan='5'>Tidak ada alert pada filter ini. Alert dari Alertmanager akan muncul di sini.</td></tr>");
-    }
-    body.push_str("</table>");
-    Html(page("Alert", Some(&u), &body)).into_response()
+    let alerts_rows: Vec<AlertRow> = rows
+        .iter()
+        .map(|(id, name, sev, labels, status, received, ack, inc_id)| {
+            let meta: Vec<String> = {
+                let v: serde_json::Value = serde_json::from_str(labels).unwrap_or_default();
+                ["instance", "job", "container", "pod"]
+                    .iter()
+                    .filter_map(|k| v[*k].as_str().map(|s| s.to_string()))
+                    .collect()
+            };
+            AlertRow {
+                id: *id,
+                name: name.clone(),
+                severity: sev.clone(),
+                labels: labels.clone(),
+                status: status.clone(),
+                received: fmt_ts(*received),
+                acked: ack.is_some(),
+                inc_id: *inc_id,
+                meta: meta.join(" · "),
+            }
+        })
+        .collect();
+    render(AlertsTpl {
+        title: "Alert".into(),
+        user: u.clone(),
+        active: "alerts".into(),
+        filter: filter.to_string(),
+        n_all: counts[0],
+        n_belum: counts[1],
+        n_kritis: counts[2],
+        n_selesai: counts[3],
+        rows: alerts_rows,
+    })
 }
 
 pub async fn alert_ack(State(st): State<S>, headers: HeaderMap, Path(id): Path<i64>) -> Response {
@@ -1011,30 +716,12 @@ pub async fn incidents_page(State(st): State<S>, headers: HeaderMap) -> Response
         let conn = st.db.lock().unwrap();
         crate::incidents::list(&conn)
     };
-    let mut body = String::from("\
-        <details class='block'><summary><b>Buat insiden manual</b> — untuk gangguan yang diketahui tanpa alert</summary>\
-        <form method='post' action='/incidents'>\
-        <p><label>Judul <input name='title' required></label> \
-        <label>Severity <select name='severity'><option>warning</option><option>critical</option><option>info</option></select></label></p>\
-        <p><label>Catatan awal (opsional) <input name='note'></label> <button>Buat insiden</button></p></form></details>\
-        <table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Mulai</th><th>Penanggung jawab</th></tr>");
-    for i in &rows {
-        body.push_str(&format!(
-            "<tr><td><a href='/incidents/{}'>{}</a></td><td><span class='badge info'>{}</span></td><td><span class='badge {}'>{}</span></td><td>{}</td><td>{}</td></tr>",
-            i.id,
-            esc(&i.title),
-            esc(&i.status),
-            if i.severity == "critical" { "bad" } else if i.severity == "warning" { "warn" } else { "info" },
-            esc(&i.severity),
-            esc(&i.started_at.map(fmt_ts).unwrap_or_else(|| "-".into())),
-            esc(i.assigned_name.as_deref().unwrap_or("-")),
-        ));
-    }
-    if rows.is_empty() {
-        body.push_str("<tr><td colspan='5'>Belum ada insiden.</td></tr>");
-    }
-    body.push_str("</table>");
-    Html(page("Insiden", Some(&u), &body)).into_response()
+    render(IncidentsTpl {
+        title: "Insiden".into(),
+        user: u.clone(),
+        active: "incidents".into(),
+        rows: rows.iter().map(IncidentRow::from).collect(),
+    })
 }
 
 pub async fn incident_create(
@@ -1071,90 +758,62 @@ pub async fn incident_detail(
         Err(r) => return r,
     };
     let docker = fetch_docker(&st).await;
-    let body = {
+    let tpl = {
         let conn = st.db.lock().unwrap();
-        match build_incident_page(&conn, &st.data_dir, id, &q, &docker) {
-            Some(b) => b,
-            None => {
-                return Html(page(
-                    "Tidak ditemukan",
-                    Some(&u),
-                    "<p class='err'>Insiden tidak ditemukan.</p>",
-                ))
-                .into_response()
-            }
-        }
+        build_incident_tpl(&conn, id, &q, &docker, &u)
     };
-    Html(page(&format!("Insiden #{id}"), Some(&u), &body)).into_response()
+    match tpl {
+        Some(t) => render(t),
+        None => render(ErrorTpl {
+            title: "Tidak ditemukan".into(),
+            user: u.clone(),
+            active: String::new(),
+            msg: "Insiden tidak ditemukan.".into(),
+        }),
+    }
 }
 
-fn build_incident_page(
+fn build_incident_tpl(
     conn: &rusqlite::Connection,
-    data_dir: &std::path::Path,
     id: i64,
     q: &HashMap<String, String>,
     docker: &Option<Result<Vec<crate::integrations::Container>, String>>,
-) -> Option<String> {
+    u: &crate::security::User,
+) -> Option<IncidentTpl> {
     let inc = crate::incidents::get(conn, id)?;
     let events = crate::incidents::events(conn, id);
     let (sections, recs) = crate::investigation::guided(conn, id);
     let ai_configured = !crate::db::setting(conn, "ai_base_url", "").is_empty();
 
-    let mut body = format!(
-        "<h2>{}</h2><p><span class='badge info'>{}</span> <span class='badge {}'>{}</span> — mulai {} · dibuat {}</p>{}",
-        esc(&inc.title),
-        esc(&inc.status),
-        if inc.status == "closed" { "ok" } else { "warn" },
-        esc(&inc.severity),
-        esc(&inc.started_at.map(fmt_ts).unwrap_or_else(|| "-".into())),
-        esc(&fmt_ts(inc.created_at)),
-        notices(q),
-    );
-
-    if let Some(note) = &inc.resolution_note {
-        body.push_str(&format!("<p><b>Catatan penyelesaian:</b> {}</p>", esc(note)));
-    }
-
-    // konteks investigasi dulu (deployment + asal alert), baru aksi
+    // konteks investigasi (deployment + asal alert)
     let labels = incident_labels(conn, id);
     let start = inc.started_at.unwrap_or(inc.created_at);
-    body.push_str(&deploy_panel(docker, &labels, start));
 
     // rantai alert → insiden (dari mana insiden ini berasal)
-    {
-        let mut rows = String::new();
-        if let Ok(mut s) = conn.prepare(
-            "SELECT a.alertname,a.severity,a.status,a.received_at FROM alerts a JOIN alert_groups g ON a.group_id=g.id WHERE g.incident_id=?1 ORDER BY a.id",
-        ) {
-            if let Ok(it) = s.query_map([id], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, i64>(3)?,
-                ))
-            }) {
-                for (name, sev, st, at) in it.flatten() {
-                    let b = if sev == "critical" { "bad" } else if sev == "warning" { "warn" } else { "info" };
-                    rows.push_str(&format!(
-                        "<tr><td>{}</td><td><span class='badge {b}'>{}</span></td><td><span class='badge {}'>{}</span></td><td>{}</td></tr>",
-                        esc(&name),
-                        esc(&sev),
-                        if st == "firing" { "bad" } else { "ok" },
-                        esc(&st),
-                        esc(&fmt_ts(at)),
-                    ));
-                }
+    let mut inc_alerts = Vec::new();
+    if let Ok(mut s) = conn.prepare(
+        "SELECT a.alertname,a.severity,a.status,a.received_at FROM alerts a JOIN alert_groups g ON a.group_id=g.id WHERE g.incident_id=?1 ORDER BY a.id",
+    ) {
+        if let Ok(it) = s.query_map([id], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        }) {
+            for (name, sev, st, at) in it.flatten() {
+                inc_alerts.push(IncAlertRow {
+                    name,
+                    severity: sev,
+                    status: st,
+                    received: fmt_ts(at),
+                });
             }
-        }
-        if !rows.is_empty() {
-            body.push_str(&format!(
-                "<h2>Alert terkait</h2><table><tr><th>Alert</th><th>Severity</th><th>Status</th><th>Diterima</th></tr>{rows}</table>"
-            ));
         }
     }
 
-    // aksi insiden
+    // pilihan penanggung jawab
     let users: Vec<(i64, String)> = conn
         .prepare("SELECT id, username FROM users ORDER BY username")
         .and_then(|mut s| {
@@ -1162,193 +821,94 @@ fn build_incident_page(
                 .map(|it| it.flatten().collect())
         })
         .unwrap_or_default();
-    let user_opts: String = users
+
+    let analysis = crate::incidents::latest_analysis(conn, id).map(|(model, result, at)| {
+        let causes = result["kemungkinan_penyebab"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .enumerate()
+                    .map(|(idx, c)| {
+                        let label = c["label"].as_str().unwrap_or("dugaan");
+                        CauseView {
+                            index: idx,
+                            penyebab: c["penyebab"].as_str().unwrap_or("-").to_string(),
+                            terkonfirmasi: label == "terkonfirmasi",
+                            claim: c["klaim_tanpa_bukti"].as_bool().unwrap_or(false),
+                            bukti: str_list(&c["bukti_pendukung"]),
+                            confirm: label != "terkonfirmasi" && inc.status != "closed",
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        AnalysisView {
+            model,
+            at: fmt_ts(at),
+            ringkasan: result["ringkasan"].as_str().unwrap_or("-").to_string(),
+            fakta: str_list(&result["fakta"]),
+            causes,
+            contra: str_list(&result["bukti_bertentangan"]),
+            steps: str_list(&result["langkah_pemeriksaan"]),
+        }
+    });
+
+    // detail teknis: referensi bukti (JSON mentah)
+    let evidence_refs: Vec<String> = events
         .iter()
-        .map(|(uid, name)| {
-            format!(
-                "<option value='{uid}'{}>{}</option>",
-                if Some(*uid) == inc.assigned_to { " selected" } else { "" },
-                esc(name)
-            )
-        })
+        .filter(|e| e.evidence_ref != "{}")
+        .map(|e| e.evidence_ref.clone())
         .collect();
 
-    if inc.status != "closed" {
-        body.push_str(&format!(
-            "<details class='block'><summary><b>Tindakan insiden</b> — status, penugasan, catatan, bukti, penutupan</summary>
-<form method='post' action='/incidents/{id}'>
-<input type='hidden' name='action' value='status'>
-<p><label>Status <select name='status'>
-<option value='open'{}>open</option><option value='investigating'{}>investigating</option><option value='resolved'{}>resolved</option>
-</select></label> <button>Ubah status</button></p></form>
-<form method='post' action='/incidents/{id}'>
-<input type='hidden' name='action' value='assign'>
-<p><label>Penanggung jawab <select name='assignee'><option value=''>— tidak ditugaskan —</option>{user_opts}</select></label> <button>Tugaskan</button></p></form>
-<form method='post' action='/incidents/{id}'>
-<input type='hidden' name='action' value='note'>
-<p><label>Catatan <textarea name='note' required rows='2' cols='60'></textarea></label> <button>Tambah catatan</button></p></form>
-<form method='post' action='/incidents/{id}'>
-<input type='hidden' name='action' value='evidence'>
-<p><label>Jenis <select name='kind'><option>metric</option><option>log</option><option>alert</option><option>link</option></select></label>
-<label>Referensi (query, URL, dsb.) <input name='ref' required></label></p>
-<p><label>Ringkasan bukti <input name='summary' required></label> <button>Lampirkan bukti</button></p></form>
-<form method='post' action='/incidents/{id}'>
-<input type='hidden' name='action' value='close'>
-<p><label>Catatan penyelesaian (wajib) <input name='resolution_note' required></label> <button>Tutup insiden</button></p></form></details>",
-            if inc.status == "open" { " selected" } else { "" },
-            if inc.status == "investigating" { " selected" } else { "" },
-            if inc.status == "resolved" { " selected" } else { "" },
-        ));
-    }
+    Some(IncidentTpl {
+        title: format!("Insiden #{id}"),
+        user: u.clone(),
+        active: "incidents".into(),
+        id,
+        msg: q.get("msg").cloned(),
+        err: q.get("err").cloned(),
+        inc_title: inc.title.clone(),
+        inc_status: inc.status.clone(),
+        inc_severity: inc.severity.clone(),
+        status_cls: (if inc.status == "closed" { "ok" } else { "warn" }).into(),
+        started: inc.started_at.map(fmt_ts).unwrap_or_else(|| "-".into()),
+        created: fmt_ts(inc.created_at),
+        resolution_note: inc.resolution_note.clone(),
+        deploy: deploy_panel(docker, &labels, start),
+        inc_alerts,
+        show_actions: inc.status != "closed",
+        users: users
+            .iter()
+            .map(|(uid, name)| UserOpt {
+                id: *uid,
+                name: name.clone(),
+                selected: Some(*uid) == inc.assigned_to,
+            })
+            .collect(),
+        sel_open: inc.status == "open",
+        sel_investigating: inc.status == "investigating",
+        sel_resolved: inc.status == "resolved",
+        events: events
+            .iter()
+            .map(|e| EventRow {
+                occurred: fmt_ts(e.occurred_at),
+                kind: e.kind.clone(),
+                summary: e.summary.clone(),
+                evidence_ref: e.evidence_ref.clone(),
+            })
+            .collect(),
+        sections,
+        recs,
+        ai_configured,
+        analysis,
+        evidence_refs,
+    })
+}
 
-    // timeline
-    body.push_str("<h2>Timeline</h2><table><tr><th>Waktu</th><th>Jenis</th><th>Ringkasan</th><th>Bukti</th></tr>");
-    for e in &events {
-        body.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td class='wrap'>{}</td><td><details><summary>detail</summary><code>{}</code></details></td></tr>",
-            esc(&fmt_ts(e.occurred_at)),
-            esc(&e.kind),
-            esc(&e.summary),
-            esc(&e.evidence_ref),
-        ));
-    }
-    if events.is_empty() {
-        body.push_str("<tr><td colspan='4'>Belum ada peristiwa.</td></tr>");
-    }
-    body.push_str("</table>");
-
-    // investigasi terpandu
-    body.push_str("<h2>Investigasi terpandu</h2>");
-    for s in sections {
-        let badge = if s.known { "<span class='badge ok'>diketahui</span>" } else { "<span class='badge warn'>belum diketahui</span>" };
-        body.push_str(&format!(
-            "<p><b>{}</b> {badge}<br>{}</p>",
-            esc(&s.question),
-            esc(&s.answer)
-        ));
-    }
-
-    // rekomendasi
-    body.push_str("<h2>Rekomendasi tindakan</h2>");
-    if recs.is_empty() {
-        body.push_str("<p>Tidak ada rekomendasi saat ini.</p>");
-    }
-    for r in &recs {
-        body.push_str(&format!(
-            "<div class='card'><p><b>Apa:</b> {}</p><p><b>Mengapa:</b> {}</p><p><b>Bukti:</b> {}</p><p><b>Risiko:</b> {}</p><p><b>Cara verifikasi:</b> {}</p></div>",
-            esc(&r.apa), esc(&r.mengapa), esc(&r.bukti), esc(&r.risiko), esc(&r.verifikasi)
-        ));
-    }
-
-    // RCA
-    body.push_str("<h2>Analisis RCA</h2>");
-    let analysis = crate::incidents::latest_analysis(conn, id);
-    match &analysis {
-        None => {
-            if ai_configured {
-                body.push_str(&format!(
-                    "<form method='post' action='/incidents/{id}/analyze'><button>Jalankan analisis RCA</button></form>"
-                ));
-            } else {
-                body.push_str("<p class='err'>Analisis AI tidak tersedia — layanan AI (lokal Ollama/llama.cpp atau API eksternal) belum dikonfigurasi. Konfigurasikan di halaman Integrasi. Operasi lain tetap dapat digunakan.</p>");
-            }
-        }
-        Some((model, result, at)) => {
-            body.push_str(&format!(
-                "<p>Model: <code>{}</code> — {} <form class='inline' method='post' action='/incidents/{id}/analyze'><button>Perbarui analisis</button></form></p>",
-                esc(model),
-                esc(&fmt_ts(*at))
-            ));
-            body.push_str(&format!(
-                "<div class='card'><b>Ringkasan masalah</b><p>{}</p></div>",
-                esc(result["ringkasan"].as_str().unwrap_or("-"))
-            ));
-            let fakta: String = result["fakta"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .map(|x| format!("<li>{}</li>", esc(x.as_str().unwrap_or(""))))
-                        .collect()
-                })
-                .unwrap_or_default();
-            body.push_str(&format!("<p><b>Fakta yang ditemukan:</b></p><ul>{fakta}</ul>"));
-            body.push_str("<p><b>Kemungkinan penyebab:</b></p>");
-            if let Some(causes) = result["kemungkinan_penyebab"].as_array() {
-                for (idx, c) in causes.iter().enumerate() {
-                    let label = c["label"].as_str().unwrap_or("dugaan");
-                    let badge = if label == "terkonfirmasi" {
-                        "<span class='badge ok'>terkonfirmasi</span>"
-                    } else {
-                        "<span class='badge warn'>dugaan</span>"
-                    };
-                    let claim = if c["klaim_tanpa_bukti"].as_bool().unwrap_or(false) {
-                        " <span class='badge bad'>klaim tanpa bukti</span>"
-                    } else {
-                        ""
-                    };
-                    let bukti: String = c["bukti_pendukung"]
-                        .as_array()
-                        .map(|a| {
-                            a.iter()
-                                .map(|x| format!("<li>{}</li>", esc(x.as_str().unwrap_or(""))))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let confirm = if label != "terkonfirmasi" && inc.status != "closed" {
-                        format!("<form class='inline' method='post' action='/incidents/{id}'><input type='hidden' name='action' value='confirm_cause'><input type='hidden' name='index' value='{idx}'><button>Konfirmasi penyebab</button></form>")
-                    } else {
-                        String::new()
-                    };
-                    body.push_str(&format!(
-                        "<div class='card'><p><b>{}</b> {badge}{claim}</p><p>Bukti pendukung:</p><ul>{bukti}</ul>{confirm}</div>",
-                        esc(c["penyebab"].as_str().unwrap_or("-"))
-                    ));
-                }
-            }
-            let contra: String = result["bukti_bertentangan"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .map(|x| format!("<li>{}</li>", esc(x.as_str().unwrap_or(""))))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let steps: String = result["langkah_pemeriksaan"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .map(|x| format!("<li>{}</li>", esc(x.as_str().unwrap_or(""))))
-                        .collect()
-                })
-                .unwrap_or_default();
-            body.push_str(&format!(
-                "<p><b>Bukti yang bertentangan:</b></p><ul>{contra}</ul><p><b>Langkah pemeriksaan selanjutnya:</b></p><ul>{steps}</ul>"
-            ));
-        }
-    }
-
-    body.push_str(&format!(
-        "<h2>Laporan</h2><p><a href='/incidents/{id}/report.html'>Unduh laporan HTML</a> · <a href='/incidents/{id}/report.json'>Unduh laporan JSON</a></p>"
-    ));
-
-    // detail teknis (progressive disclosure)
-    let labels: String = {
-        let mut out = String::new();
-        for e in &events {
-            if e.evidence_ref != "{}" {
-                out.push_str(&format!("<li><code>{}</code></li>", esc(&e.evidence_ref)));
-            }
-        }
-        if out.is_empty() {
-            out = "<li>belum ada</li>".into();
-        }
-        out
-    };
-    body.push_str(&format!(
-        "<details><summary>Detail teknis</summary><p>Referensi bukti (JSON mentah):</p><ul>{labels}</ul><p>Query investigasi memakai endpoint read-only Prometheus HTTP API dan Loki HTTP API.</p></details>"
-    ));
-    let _ = data_dir;
-    Some(body)
+fn str_list(v: &serde_json::Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect())
+        .unwrap_or_default()
 }
 
 pub async fn incident_update(
@@ -1570,41 +1130,8 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
     }
     let (rows, ai_base, ai_model, ai_mode, window) = {
         let conn = st.db.lock().unwrap();
-        let rows = crate::integrations::list(&conn)
-            .iter()
-            .map(|it| {
-                let badge = match it.health_status.as_str() {
-                    "ok" => "<span class='badge ok'>terhubung</span>",
-                    "bad" => "<span class='badge bad'>bermasalah</span>",
-                    _ => "<span class='badge info'>belum diuji</span>",
-                };
-                let enabled = if it.enabled {
-                    String::new()
-                } else {
-                    " <span class='badge warn'>dinonaktifkan</span>".to_string()
-                };
-                let checked = it
-                    .last_check_at
-                    .map(fmt_ts)
-                    .unwrap_or_else(|| "belum pernah".into());
-                let err = it
-                    .last_error
-                    .as_deref()
-                    .map(|e| format!("<div class='sub'>{}</div>", esc(e)))
-                    .unwrap_or_default();
-                format!(
-                    "<tr><td><b>{}</b><div class='sub'>{}</div></td><td><code>{}</code></td><td>{badge}{enabled}{err}</td><td>{}</td>
-<td><form class='inline' method='post' action='/integrations/{}/test'><button>Uji</button></form>
-<form class='inline' method='post' action='/integrations/{}/enable'><button>Aktifkan</button></form>
-<form class='inline' method='post' action='/integrations/{}/disable'><button>Nonaktifkan</button></form></td></tr>",
-                    esc(&it.name),
-                    esc(&it.kind),
-                    esc(&it.url),
-                    esc(&checked),
-                    it.id, it.id, it.id,
-                )
-            })
-            .collect::<String>();
+        let rows: Vec<IntegrationRow> =
+            crate::integrations::list(&conn).iter().map(IntegrationRow::from).collect();
         (
             rows,
             crate::db::setting(&conn, "ai_base_url", ""),
@@ -1614,57 +1141,19 @@ pub async fn integrations_page(State(st): State<S>, headers: HeaderMap, Query(q)
         )
     };
     let host = host_of(&headers);
-    let rows = if rows.is_empty() {
-        "<tr><td colspan='5'>Belum ada sumber data. Mulai dari Alertmanager webhook di bawah, lalu Prometheus untuk metrik.</td></tr>".to_string()
-    } else {
-        rows
-    };
-
-    let body = format!(
-        "{}
-<h2>Alur data</h2>
-<p class='dim'>TITEN adalah lapisan intelijen di atas monitoring yang sudah ada — bukan pengganti:</p>
-<ul class='dim'>
-<li><b>Alertmanager → TITEN</b>: alert dikirim via webhook, lalu dikelompokkan menjadi insiden</li>
-<li><b>Prometheus → TITEN</b>: dibaca read-only (metrik, status host, bukti investigasi)</li>
-<li><b>Loki → TITEN</b>: dibaca read-only (log untuk investigasi)</li>
-<li><b>Docker → TITEN</b>: dibaca read-only (konteks deployment container)</li>
-<li><b>AI (opsional)</b>: data insiden dikirim ke model hanya saat Anda meminta analisis RCA</li>
-</ul>
-<h2>Webhook Alertmanager</h2>
-<p class='dim'>Salin konfigurasi berikut ke <code>alertmanager.yml</code> agar alert masuk ke TITEN.</p>
-<pre>{}</pre>
-<table><tr><th>Sumber</th><th>Endpoint</th><th>Status</th><th>Terakhir diuji</th><th>Aksi</th></tr>{rows}</table>
-<details class='block'><summary><b>Tambah / ubah integrasi</b></summary>
-<form method='post' action='/integrations'>
-<p><label>Jenis <select name='type'><option value='prometheus'>Prometheus</option><option value='loki'>Loki</option><option value='alertmanager'>Alertmanager</option><option value='docker'>Docker</option></select></label>
-<label>Nama <input name='name' required></label></p>
-<p><label>URL (<code>http(s)://…</code>; untuk Docker: <code>unix:///var/run/docker.sock</code>) <input name='url' required placeholder='http://layanan:port'></label></p>
-<p><label>Kredensial (opsional, <code>user:pass</code> atau token — dikosongkan bila tidak diubah) <input name='credential'></label></p>
-<p><button>Simpan</button></p></form>
-</details>
-<details class='block'><summary><b>AI (opsional)</b> — untuk analisis RCA</summary>
-<form method='post' action='/integrations'>
-<input type='hidden' name='type' value='ai'>
-<p><label>Mode <select name='ai_mode'><option value='lokal'{}>Lokal (Ollama / llama.cpp)</option><option value='eksternal'{}>API eksternal (OpenAI-compatible, berbayar)</option></select></label></p>
-<p><label>URL <input name='url' value='{}' placeholder='http://localhost:11434'></label></p>
-<p><label>Model <input name='name' value='{}' placeholder='llama3'></label></p>
-<p><label>API key (mode eksternal; kosongkan bila tidak diubah) <input name='api_key' type='password' autocomplete='new-password'></label></p>
-<p><label>Jendela pengelompokan alert (detik) <input name='window' value='{}'></label></p>
-<p><button>Simpan pengaturan</button></p></form>
-<p class='dim'>Mode eksternal mengirim data insiden ke penyedia pihak ketiga; mode lokal menjaga data tetap di server Anda. Kredensial disimpan terenkripsi dan tidak ditampilkan kembali.</p>
-</details>",
-        notices(&q),
-        esc(&format!(
-            "receivers:\n  - name: 'titen'\n    webhook_configs:\n      - url: '{host}/webhook/alertmanager'\n\nroute:\n  receiver: 'titen'"
-        )),
-        if ai_mode == "lokal" { " selected" } else { "" },
-        if ai_mode == "eksternal" { " selected" } else { "" },
-        esc(&ai_base),
-        esc(&ai_model),
-        esc(&window),
-    );
-    Html(page("Integrasi", Some(&u), &body)).into_response()
+    render(IntegrationsTpl {
+        title: "Integrasi".into(),
+        user: u.clone(),
+        active: "integrations".into(),
+        msg: q.get("msg").cloned(),
+        err: q.get("err").cloned(),
+        host,
+        rows,
+        ai_base,
+        ai_model,
+        ai_mode,
+        window,
+    })
 }
 
 pub async fn integration_save(State(st): State<S>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Response {
@@ -1810,27 +1299,21 @@ pub async fn users_page(State(st): State<S>, headers: HeaderMap, Query(q): Query
             })
             .unwrap_or_default()
     };
-    let mut table = String::from("<table><tr><th>Username</th><th>Peran</th><th>Dibuat</th></tr>");
-    for (name, role, at) in &rows {
-        table.push_str(&format!(
-            "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
-            esc(name),
-            esc(role),
-            esc(&fmt_ts(*at))
-        ));
-    }
-    table.push_str("</table>");
-    let body = format!(
-        "{}
-<h2>Tambah pengguna</h2>
-<form class='block' method='post' action='/users'>
-<p><label>Username <input name='username' required minlength='3'></label>
-<label>Peran <select name='role'><option>operator</option><option>admin</option></select></label></p>
-<p><label>Password (min. 8 karakter) <input name='password' type='password' required minlength='8'></label> <button>Tambah</button></p></form>
-{table}",
-        notices(&q)
-    );
-    Html(page("Pengguna", Some(&u), &body)).into_response()
+    render(UsersTpl {
+        title: "Pengguna".into(),
+        user: u.clone(),
+        active: "users".into(),
+        msg: q.get("msg").cloned(),
+        err: q.get("err").cloned(),
+        rows: rows
+            .iter()
+            .map(|(name, role, at)| UserRow {
+                username: name.clone(),
+                role: role.clone(),
+                created: fmt_ts(*at),
+            })
+            .collect(),
+    })
 }
 
 pub async fn user_create(State(st): State<S>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Response {
@@ -1907,4 +1390,268 @@ pub async fn webhook_alertmanager(
         }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, esc(&e)).into_response(),
     }
+}
+
+/// CSS aplikasi (dulu inline di HTML).
+pub async fn app_css() -> Response {
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")],
+        CSS,
+    )
+        .into_response()
+}
+
+// ---------- template view (Askama) ----------
+
+fn render<T: Template>(t: T) -> Response {
+    Html(t.render().expect("render template")).into_response()
+}
+
+/// Donut kesehatan host (conic-gradient).
+fn donut(pct: f32) -> String {
+    format!("<div class='donut' style='background:conic-gradient(var(--ok) 0 {pct:.1}%, var(--bad) {pct:.1}% 100%)'></div>")
+}
+
+struct HostRow {
+    instance: String,
+    job: String,
+    up: bool,
+}
+
+struct IncidentRow {
+    id: i64,
+    title: String,
+    status: String,
+    severity: String,
+    started: String,
+    created: String,
+    assignee: String,
+}
+
+impl From<&crate::incidents::Incident> for IncidentRow {
+    fn from(i: &crate::incidents::Incident) -> Self {
+        Self {
+            id: i.id,
+            title: i.title.clone(),
+            status: i.status.clone(),
+            severity: i.severity.clone(),
+            started: i.started_at.map(fmt_ts).unwrap_or_else(|| "-".into()),
+            created: fmt_ts(i.created_at),
+            assignee: i.assigned_name.clone().unwrap_or_else(|| "-".into()),
+        }
+    }
+}
+
+struct AlertRow {
+    id: i64,
+    name: String,
+    severity: String,
+    labels: String,
+    status: String,
+    received: String,
+    acked: bool,
+    inc_id: Option<i64>,
+    meta: String,
+}
+
+struct IncAlertRow {
+    name: String,
+    severity: String,
+    status: String,
+    received: String,
+}
+
+struct IntegrationRow {
+    id: i64,
+    name: String,
+    kind: String,
+    url: String,
+    health_status: String,
+    enabled: bool,
+    checked: String,
+    err: Option<String>,
+}
+
+impl From<&crate::integrations::Integration> for IntegrationRow {
+    fn from(it: &crate::integrations::Integration) -> Self {
+        Self {
+            id: it.id,
+            name: it.name.clone(),
+            kind: it.kind.clone(),
+            url: it.url.clone(),
+            health_status: it.health_status.clone(),
+            enabled: it.enabled,
+            checked: it.last_check_at.map(fmt_ts).unwrap_or_else(|| "belum pernah".into()),
+            err: it.last_error.clone(),
+        }
+    }
+}
+
+struct UserRow {
+    username: String,
+    role: String,
+    created: String,
+}
+
+struct UserOpt {
+    id: i64,
+    name: String,
+    selected: bool,
+}
+
+struct EventRow {
+    occurred: String,
+    kind: String,
+    summary: String,
+    evidence_ref: String,
+}
+
+struct CauseView {
+    index: usize,
+    penyebab: String,
+    terkonfirmasi: bool,
+    claim: bool,
+    bukti: Vec<String>,
+    confirm: bool,
+}
+
+struct AnalysisView {
+    model: String,
+    at: String,
+    ringkasan: String,
+    fakta: Vec<String>,
+    causes: Vec<CauseView>,
+    contra: Vec<String>,
+    steps: Vec<String>,
+}
+
+#[derive(Template)]
+#[template(path = "login.html")]
+struct LoginTpl {
+    title: String,
+    err: Option<String>,
+}
+
+#[derive(Template)]
+#[template(path = "setup.html")]
+struct SetupTpl {
+    title: String,
+    step: u8,
+    host: String,
+    items: Vec<IntegrationRow>,
+}
+
+#[derive(Template)]
+#[template(path = "error.html")]
+struct ErrorTpl {
+    title: String,
+    user: crate::security::User,
+    active: String,
+    msg: String,
+}
+
+#[derive(Template)]
+#[template(path = "dashboard.html")]
+struct DashboardTpl {
+    title: String,
+    user: crate::security::User,
+    active: String,
+    health_cls: String,
+    health_txt: String,
+    critical: i64,
+    active_inc: i64,
+    unanalyzed: i64,
+    unacked: i64,
+    recent: i64,
+    total_alerts: i64,
+    chart_svg: String,
+    chart_peak: i64,
+    inc_rows: Vec<IncidentRow>,
+    hosts_missing: bool,
+    hosts_err: Option<String>,
+    hosts: Vec<HostRow>,
+    up: usize,
+    down: usize,
+    donut: String,
+}
+
+#[derive(Template)]
+#[template(path = "alerts.html")]
+struct AlertsTpl {
+    title: String,
+    user: crate::security::User,
+    active: String,
+    filter: String,
+    n_all: i64,
+    n_belum: i64,
+    n_kritis: i64,
+    n_selesai: i64,
+    rows: Vec<AlertRow>,
+}
+
+#[derive(Template)]
+#[template(path = "incidents.html")]
+struct IncidentsTpl {
+    title: String,
+    user: crate::security::User,
+    active: String,
+    rows: Vec<IncidentRow>,
+}
+
+#[derive(Template)]
+#[template(path = "incident.html")]
+struct IncidentTpl {
+    title: String,
+    user: crate::security::User,
+    active: String,
+    id: i64,
+    msg: Option<String>,
+    err: Option<String>,
+    inc_title: String,
+    inc_status: String,
+    inc_severity: String,
+    status_cls: String,
+    started: String,
+    created: String,
+    resolution_note: Option<String>,
+    deploy: String,
+    inc_alerts: Vec<IncAlertRow>,
+    show_actions: bool,
+    users: Vec<UserOpt>,
+    sel_open: bool,
+    sel_investigating: bool,
+    sel_resolved: bool,
+    events: Vec<EventRow>,
+    sections: Vec<crate::investigation::Section>,
+    recs: Vec<crate::investigation::Rec>,
+    ai_configured: bool,
+    analysis: Option<AnalysisView>,
+    evidence_refs: Vec<String>,
+}
+
+#[derive(Template)]
+#[template(path = "integrations.html")]
+struct IntegrationsTpl {
+    title: String,
+    user: crate::security::User,
+    active: String,
+    msg: Option<String>,
+    err: Option<String>,
+    host: String,
+    rows: Vec<IntegrationRow>,
+    ai_base: String,
+    ai_model: String,
+    ai_mode: String,
+    window: String,
+}
+
+#[derive(Template)]
+#[template(path = "users.html")]
+struct UsersTpl {
+    title: String,
+    user: crate::security::User,
+    active: String,
+    msg: Option<String>,
+    err: Option<String>,
+    rows: Vec<UserRow>,
 }

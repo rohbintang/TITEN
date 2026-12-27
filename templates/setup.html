@@ -1,0 +1,49 @@
+{% extends "auth_base.html" %}
+{% block content %}
+{% if step == 1 %}
+<h1>Setup TITEN — Welcome</h1>
+<p>Selamat datang di TITEN. Platform ini membantu Anda memahami infrastruktur melalui data monitoring yang sudah ada. Mulai dengan membuat akun admin.</p>
+<form class="block" method="post" action="/setup"><input type="hidden" name="step" value="1">
+<p><label>Username admin <input name="username" required minlength="3"></label></p>
+<p><label>Password admin (min. 8 karakter) <input name="password" type="password" required minlength="8"></label></p>
+<p><button>Lanjut</button></p></form>
+{% else %}{% if step == 2 %}
+<h1>Setup TITEN — Connect Prometheus</h1>
+<p>Hubungkan Prometheus agar TITEN dapat membaca data metrik Anda (akses read-only). Isi URL Prometheus, misalnya <code>http://prometheus:9090</code>.</p>
+<form class="block" method="post" action="/setup"><input type="hidden" name="step" value="2">
+<p><label>URL Prometheus <input name="url" type="url" required placeholder="http://prometheus:9090"></label></p>
+<p><label>Kredensial (opsional, format <code>user:pass</code> atau token) <input name="credential"></label></p>
+<p><button>Simpan & Lanjut</button> <button name="skip" value="1" formnovalidate>Lewati</button></p></form>
+{% else %}{% if step == 3 %}
+<h1>Setup TITEN — Connect Loki (opsional)</h1>
+<p>Hubungkan Loki (opsional) agar TITEN dapat membaca log untuk investigasi. Boleh dilewati.</p>
+<form class="block" method="post" action="/setup"><input type="hidden" name="step" value="3">
+<p><label>URL Loki <input name="url" type="url" placeholder="http://loki:3100"></label></p>
+<p><label>Kredensial (opsional) <input name="credential"></label></p>
+<p><button>Simpan & Lanjut</button> <button name="skip" value="1" formnovalidate>Lewati</button></p></form>
+{% else %}{% if step == 4 %}
+<h1>Setup TITEN — Configure Alertmanager webhook</h1>
+<p>Arahkan Alertmanager ke TITEN agar alert diterima dan dikelompokkan menjadi insiden. Salin konfigurasi berikut ke <code>alertmanager.yml</code> Anda, lalu isi URL Alertmanager untuk uji koneksi.</p>
+<pre>receivers:
+  - name: 'titen'
+    webhook_configs:
+      - url: '{{ host }}/webhook/alertmanager'
+
+route:
+  receiver: 'titen'</pre>
+<form class="block" method="post" action="/setup"><input type="hidden" name="step" value="4">
+<p><label>URL Alertmanager <input name="url" type="url" placeholder="http://alertmanager:9093"></label></p>
+<p><button>Simpan & Lanjut</button> <button name="skip" value="1" formnovalidate>Lewati</button></p></form>
+{% else %}{% if step == 5 %}
+<h1>Setup TITEN — Test integrations</h1>
+<p>Uji koneksi integrasi yang sudah dikonfigurasi.</p>
+<table><tr><th>Nama</th><th>Jenis</th><th>Status</th><th>Keterangan</th></tr>
+{% for it in items %}<tr><td>{{ it.name }}</td><td>{{ it.kind }}</td><td>{% if it.health_status == "ok" %}<span class="badge ok">terhubung</span>{% else %}{% if it.health_status == "bad" %}<span class="badge bad">bermasalah</span>{% else %}<span class="badge info">belum diuji</span>{% endif %}{% endif %}</td><td>{% if let Some(e) = it.err %}{{ e }}{% else %}-{% endif %}</td></tr>{% endfor %}
+{% if items.is_empty() %}<tr><td colspan="4">Belum ada integrasi yang dikonfigurasi — tidak masalah, Anda dapat menambahkannya nanti.</td></tr>{% endif %}</table>
+<p><form class="inline" method="post" action="/setup"><input type="hidden" name="step" value="5"><button>Uji ulang semua & Lanjut</button></form></p>
+{% else %}
+<h1>Setup TITEN — Finish setup</h1>
+<p>Setup selesai. TITEN siap digunakan: dashboard, alert, insiden, dan laporan tersedia di menu. Integrasi dapat diubah kapan saja melalui halaman Integrasi.</p>
+<form method="post" action="/setup"><input type="hidden" name="step" value="6"><button>Selesai</button></form>
+{% endif %}{% endif %}{% endif %}{% endif %}{% endif %}
+{% endblock %}

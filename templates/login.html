@@ -1,0 +1,9 @@
+{% extends "auth_base.html" %}
+{% block content %}
+<h1>Masuk ke TITEN</h1>
+{% if let Some(e) = err %}<p class="err">{{ e }}</p>{% endif %}
+<form class="block" method="post" action="/login">
+<p><label>Username <input name="username" required></label></p>
+<p><label>Password <input name="password" type="password" required></label></p>
+<p><button>Masuk</button></p></form>
+{% endblock %}

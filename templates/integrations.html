@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+{% if let Some(m) = msg %}<p class="msg">{{ m }}</p>{% endif %}{% if let Some(e) = err %}<p class="err">{{ e }}</p>{% endif %}
+<h2>Alur data</h2>
+<p class="dim">TITEN adalah lapisan intelijen di atas monitoring yang sudah ada — bukan pengganti:</p>
+<ul class="dim">
+<li><b>Alertmanager → TITEN</b>: alert dikirim via webhook, lalu dikelompokkan menjadi insiden</li>
+<li><b>Prometheus → TITEN</b>: dibaca read-only (metrik, status host, bukti investigasi)</li>
+<li><b>Loki → TITEN</b>: dibaca read-only (log untuk investigasi)</li>
+<li><b>Docker → TITEN</b>: dibaca read-only (konteks deployment container)</li>
+<li><b>AI (opsional)</b>: data insiden dikirim ke model hanya saat Anda meminta analisis RCA</li>
+</ul>
+<h2>Sumber data</h2>
+<div class="panels">
+{% for it in rows %}<section class="panel">
+<h2>{{ it.name }} {% if it.health_status == "ok" %}<span class="badge ok">terhubung</span>{% else %}{% if it.health_status == "bad" %}<span class="badge bad">bermasalah</span>{% else %}<span class="badge info">belum diuji</span>{% endif %}{% endif %}{% if !it.enabled %} <span class="badge warn">dinonaktifkan</span>{% endif %}</h2>
+<p class="dim">{{ it.kind }}</p>
+<p><code>{{ it.url }}</code></p>
+<p class="sub">Terakhir diuji: {{ it.checked }}</p>
+{% if let Some(e) = it.err %}<p class="err">{{ e }}</p>{% endif %}
+<p><form class="inline" method="post" action="/integrations/{{ it.id }}/test"><button>Uji</button></form>
+<form class="inline" method="post" action="/integrations/{{ it.id }}/enable"><button>Aktifkan</button></form>
+<form class="inline" method="post" action="/integrations/{{ it.id }}/disable"><button>Nonaktifkan</button></form></p>
+</section>{% endfor %}
+<section class="panel">
+<h2>Webhook Alertmanager</h2>
+<p class="dim">Salin ke <code>alertmanager.yml</code> agar alert masuk ke TITEN.</p>
+<pre>receivers:
+  - name: 'titen'
+    webhook_configs:
+      - url: '{{ host }}/webhook/alertmanager'
+
+route:
+  receiver: 'titen'</pre>
+</section>
+</div>
+{% if rows.is_empty() %}<p class="dim">Belum ada sumber data. Mulai dari Alertmanager webhook di atas, lalu Prometheus untuk metrik.</p>{% endif %}
+<details class="block"><summary><b>Tambah / ubah integrasi</b></summary>
+<form method="post" action="/integrations">
+<p><label>Jenis <select name="type"><option value="prometheus">Prometheus</option><option value="loki">Loki</option><option value="alertmanager">Alertmanager</option><option value="docker">Docker</option></select></label>
+<label>Nama <input name="name" required></label></p>
+<p><label>URL (<code>http(s)://…</code>; untuk Docker: <code>unix:///var/run/docker.sock</code>) <input name="url" required placeholder="http://layanan:port"></label></p>
+<p><label>Kredensial (opsional, <code>user:pass</code> atau token — dikosongkan bila tidak diubah) <input name="credential"></label></p>
+<p><button>Simpan</button></p></form>
+</details>
+<details class="block"><summary><b>AI (opsional)</b> — untuk analisis RCA</summary>
+<form method="post" action="/integrations">
+<input type="hidden" name="type" value="ai">
+<p><label>Mode <select name="ai_mode"><option value="lokal"{% if ai_mode == "lokal" %} selected{% endif %}>Lokal (Ollama / llama.cpp)</option><option value="eksternal"{% if ai_mode == "eksternal" %} selected{% endif %}>API eksternal (OpenAI-compatible, berbayar)</option></select></label></p>
+<p><label>URL <input name="url" value="{{ ai_base }}" placeholder="http://localhost:11434"></label></p>
+<p><label>Model <input name="name" value="{{ ai_model }}" placeholder="llama3"></label></p>
+<p><label>API key (mode eksternal; kosongkan bila tidak diubah) <input name="api_key" type="password" autocomplete="new-password"></label></p>
+<p><label>Jendela pengelompokan alert (detik) <input name="window" value="{{ window }}"></label></p>
+<p><button>Simpan pengaturan</button></p></form>
+<p class="dim">Mode eksternal mengirim data insiden ke penyedia pihak ketiga; mode lokal menjaga data tetap di server Anda. Kredensial disimpan terenkripsi dan tidak ditampilkan kembali.</p>
+</details>
+{% endblock %}

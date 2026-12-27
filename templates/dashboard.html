@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="stats">
+<div class="stat"><span class="stat-label">Kesehatan infrastruktur</span><span class="stat-value {{ health_cls }}">{{ health_txt }}</span><span class="stat-sub">{{ critical }} alert kritis aktif</span></div>
+<div class="stat"><span class="stat-label">Insiden aktif</span><span class="stat-value">{{ active_inc }}</span><span class="stat-sub">{{ unanalyzed }} belum dianalisis</span></div>
+<div class="stat"><span class="stat-label">Alert kritis</span><span class="stat-value {% if critical > 0 %}bad{% else %}ok{% endif %}">{{ critical }}</span><span class="stat-sub">{{ unacked }} belum ditangani</span></div>
+<div class="stat"><span class="stat-label">Alert 24 jam terakhir</span><span class="stat-value">{{ recent }}</span><span class="stat-sub">total {{ total_alerts }} alert tercatat</span></div>
+</div>
+<section class="panel"><h2>Tindakan yang disarankan</h2><ul>
+{% if unacked > 0 %}<li><a href="/alerts">{{ unacked }} alert belum ditangani</a> — periksa dan acknowledge agar tidak terlewat.</li>{% endif %}
+{% if unanalyzed > 0 %}<li><a href="/incidents">{{ unanalyzed }} insiden belum dianalisis</a> — jalankan analisis RCA dari halaman insiden.</li>{% endif %}
+{% if unacked == 0 %}{% if unanalyzed == 0 %}<li>Tidak ada tindakan yang mendesak saat ini.</li>{% endif %}{% endif %}
+</ul></section>
+<div class="panels">
+<section class="panel"><h2>Alert 24 jam terakhir</h2>{{ chart_svg|safe }}<div class="chart-axis"><span>24 jam lalu</span><span>12 jam lalu</span><span>sekarang</span></div><p class="dim">{{ recent }} alert dalam 24 jam · puncak {{ chart_peak }} alert/jam</p></section>
+<section class="panel"><h2>Kesehatan host</h2>
+{% if hosts_missing %}<p class="dim">Belum ada sumber data host.</p>{% else %}{% if hosts_err.is_some() %}<p class="err">Prometheus tidak dapat dihubungi.</p>{% else %}{% if hosts.is_empty() %}<p class="dim">Belum ada target.</p>{% else %}{{ donut|safe }}
+<div class="legend"><span><span class="dot" style="background:var(--ok)"></span>{{ up }} sehat</span><span><span class="dot" style="background:var(--bad)"></span>{{ down }} bermasalah</span></div>{% endif %}{% endif %}{% endif %}
+</section>
+</div>
+<div class="panels"><section class="panel"><h2>Insiden terbaru</h2>
+{% if inc_rows.is_empty() %}<p class="dim">Belum ada insiden.</p>{% else %}<table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Dibuat</th></tr>
+{% for i in inc_rows %}<tr><td><a href="/incidents/{{ i.id }}">{{ i.title }}</a></td><td><span class="badge info">{{ i.status }}</span></td><td><span class="badge {% if i.severity == "critical" %}bad{% else %}{% if i.severity == "warning" %}warn{% else %}info{% endif %}{% endif %}">{{ i.severity }}</span></td><td>{{ i.created }}</td></tr>{% endfor %}
+</table>{% endif %}
+</section>
+<section class="panel"><h2>Host yang dipantau</h2>
+{% if hosts_missing %}<p class="dim">Belum tersambung — hubungkan Prometheus untuk melihat host dan kesehatan layanan.</p><a class="btn-link" href="/integrations">Hubungkan Prometheus</a>{% else %}{% if let Some(e) = hosts_err %}<p class="err">{{ e }}</p>{% else %}{% if hosts.is_empty() %}<p class="dim">Prometheus belum melaporkan target aktif.</p>{% else %}<table><tr><th>Host</th><th>Pekerjaan</th><th>Kesehatan</th></tr>
+{% for h in hosts %}<tr><td>{{ h.instance }}</td><td>{{ h.job }}</td><td>{% if h.up %}<span class="badge ok">sehat</span>{% else %}<span class="badge bad">bermasalah</span>{% endif %}</td></tr>{% endfor %}
+</table>{% endif %}{% endif %}{% endif %}
+</section></div>
+<details><summary>Detail teknis</summary><p>Query yang digunakan: <code>up</code> (Prometheus), endpoint <code>/api/v1/targets</code>. Jumlah alert di database: {{ total_alerts }}.</p></details>
+{% endblock %}

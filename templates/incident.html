@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>{{ inc_title }}</h2><p><span class="badge info">{{ inc_status }}</span> <span class="badge {{ status_cls }}">{{ inc_severity }}</span> — mulai {{ started }} · dibuat {{ created }}</p>
+{% if let Some(m) = msg %}<p class="msg">{{ m }}</p>{% endif %}{% if let Some(e) = err %}<p class="err">{{ e }}</p>{% endif %}
+{% if let Some(note) = resolution_note %}<p><b>Catatan penyelesaian:</b> {{ note }}</p>{% endif %}
+{{ deploy|safe }}
+{% if !inc_alerts.is_empty() %}<h2>Alert terkait</h2><table><tr><th>Alert</th><th>Severity</th><th>Status</th><th>Diterima</th></tr>
+{% for a in inc_alerts %}<tr><td>{{ a.name }}</td><td><span class="badge {% if a.severity == "critical" %}bad{% else %}{% if a.severity == "warning" %}warn{% else %}info{% endif %}{% endif %}">{{ a.severity }}</span></td><td><span class="badge {% if a.status == "firing" %}bad{% else %}ok{% endif %}">{{ a.status }}</span></td><td>{{ a.received }}</td></tr>{% endfor %}
+</table>{% endif %}
+{% if show_actions %}
+<details class="block"><summary><b>Tindakan insiden</b> — status, penugasan, catatan, bukti, penutupan</summary>
+<form method="post" action="/incidents/{{ id }}">
+<input type="hidden" name="action" value="status">
+<p><label>Status <select name="status">
+<option value="open"{% if sel_open %} selected{% endif %}>open</option><option value="investigating"{% if sel_investigating %} selected{% endif %}>investigating</option><option value="resolved"{% if sel_resolved %} selected{% endif %}>resolved</option>
+</select></label> <button>Ubah status</button></p></form>
+<form method="post" action="/incidents/{{ id }}">
+<input type="hidden" name="action" value="assign">
+<p><label>Penanggung jawab <select name="assignee"><option value="">— tidak ditugaskan —</option>{% for u in users %}<option value="{{ u.id }}"{% if u.selected %} selected{% endif %}>{{ u.name }}</option>{% endfor %}</select></label> <button>Tugaskan</button></p></form>
+<form method="post" action="/incidents/{{ id }}">
+<input type="hidden" name="action" value="note">
+<p><label>Catatan <textarea name="note" required rows="2" cols="60"></textarea></label> <button>Tambah catatan</button></p></form>
+<form method="post" action="/incidents/{{ id }}">
+<input type="hidden" name="action" value="evidence">
+<p><label>Jenis <select name="kind"><option>metric</option><option>log</option><option>alert</option><option>link</option></select></label>
+<label>Referensi (query, URL, dsb.) <input name="ref" required></label></p>
+<p><label>Ringkasan bukti <input name="summary" required></label> <button>Lampirkan bukti</button></p></form>
+<form method="post" action="/incidents/{{ id }}">
+<input type="hidden" name="action" value="close">
+<p><label>Catatan penyelesaian (wajib) <input name="resolution_note" required></label> <button>Tutup insiden</button></p></form></details>
+{% endif %}
+<h2>Timeline</h2><table><tr><th>Waktu</th><th>Jenis</th><th>Ringkasan</th><th>Bukti</th></tr>
+{% for e in events %}<tr><td>{{ e.occurred }}</td><td>{{ e.kind }}</td><td class="wrap">{{ e.summary }}</td><td><details><summary>detail</summary><code>{{ e.evidence_ref }}</code></details></td></tr>{% endfor %}
+{% if events.is_empty() %}<tr><td colspan="4">Belum ada peristiwa.</td></tr>{% endif %}
+</table>
+<h2>Investigasi terpandu</h2>
+{% for s in sections %}<p><b>{{ s.question }}</b> {% if s.known %}<span class="badge ok">diketahui</span>{% else %}<span class="badge warn">belum diketahui</span>{% endif %}<br>{{ s.answer }}</p>{% endfor %}
+<h2>Rekomendasi tindakan</h2>
+{% if recs.is_empty() %}<p>Tidak ada rekomendasi saat ini.</p>{% endif %}
+{% for r in recs %}<div class="card"><p><b>Apa:</b> {{ r.apa }}</p><p><b>Mengapa:</b> {{ r.mengapa }}</p><p><b>Bukti:</b> {{ r.bukti }}</p><p><b>Risiko:</b> {{ r.risiko }}</p><p><b>Cara verifikasi:</b> {{ r.verifikasi }}</p></div>{% endfor %}
+<h2>Analisis RCA</h2>
+{% if let Some(a) = analysis %}
+<p>Model: <code>{{ a.model }}</code> — {{ a.at }} <form class="inline" method="post" action="/incidents/{{ id }}/analyze"><button>Perbarui analisis</button></form></p>
+<div class="card"><b>Ringkasan masalah</b><p>{{ a.ringkasan }}</p></div>
+<p><b>Fakta yang ditemukan:</b></p><ul>{% for x in a.fakta %}<li>{{ x }}</li>{% endfor %}</ul>
+<p><b>Kemungkinan penyebab:</b></p>
+{% for c in a.causes %}<div class="card"><p><b>{{ c.penyebab }}</b> {% if c.terkonfirmasi %}<span class="badge ok">terkonfirmasi</span>{% else %}<span class="badge warn">dugaan</span>{% endif %}{% if c.claim %} <span class="badge bad">klaim tanpa bukti</span>{% endif %}</p><p>Bukti pendukung:</p><ul>{% for x in c.bukti %}<li>{{ x }}</li>{% endfor %}</ul>{% if c.confirm %}<form class="inline" method="post" action="/incidents/{{ id }}"><input type="hidden" name="action" value="confirm_cause"><input type="hidden" name="index" value="{{ c.index }}"><button>Konfirmasi penyebab</button></form>{% endif %}</div>{% endfor %}
+<p><b>Bukti yang bertentangan:</b></p><ul>{% for x in a.contra %}<li>{{ x }}</li>{% endfor %}</ul><p><b>Langkah pemeriksaan selanjutnya:</b></p><ul>{% for x in a.steps %}<li>{{ x }}</li>{% endfor %}</ul>
+{% else %}
+{% if ai_configured %}<form method="post" action="/incidents/{{ id }}/analyze"><button>Jalankan analisis RCA</button></form>{% else %}<p class="err">Analisis AI tidak tersedia — layanan AI (lokal Ollama/llama.cpp atau API eksternal) belum dikonfigurasi. Konfigurasikan di halaman Integrasi. Operasi lain tetap dapat digunakan.</p>{% endif %}
+{% endif %}
+<h2>Laporan</h2><p><a href="/incidents/{{ id }}/report.html">Unduh laporan HTML</a> · <a href="/incidents/{{ id }}/report.json">Unduh laporan JSON</a></p>
+<details><summary>Detail teknis</summary><p>Referensi bukti (JSON mentah):</p><ul>
+{% if evidence_refs.is_empty() %}<li>belum ada</li>{% else %}{% for evref in evidence_refs %}<li><code>{{ evref }}</code></li>{% endfor %}{% endif %}
+</ul><p>Query investigasi memakai endpoint read-only Prometheus HTTP API dan Loki HTTP API.</p></details>
+{% endblock %}

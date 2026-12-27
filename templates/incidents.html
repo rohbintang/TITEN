@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block content %}
+<details class="block"><summary><b>Buat insiden manual</b> — untuk gangguan yang diketahui tanpa alert</summary>
+<form method="post" action="/incidents">
+<p><label>Judul <input name="title" required></label> <label>Severity <select name="severity"><option>warning</option><option>critical</option><option>info</option></select></label></p>
+<p><label>Catatan awal (opsional) <input name="note"></label> <button>Buat insiden</button></p></form></details>
+<table><tr><th>Judul</th><th>Status</th><th>Severity</th><th>Mulai</th><th>Penanggung jawab</th></tr>
+{% for i in rows %}<tr><td><a href="/incidents/{{ i.id }}">{{ i.title }}</a></td><td><span class="badge info">{{ i.status }}</span></td><td><span class="badge {% if i.severity == "critical" %}bad{% else %}{% if i.severity == "warning" %}warn{% else %}info{% endif %}{% endif %}">{{ i.severity }}</span></td><td>{{ i.started }}</td><td>{{ i.assignee }}</td></tr>{% endfor %}
+{% if rows.is_empty() %}<tr><td colspan="5">Belum ada insiden.</td></tr>{% endif %}
+</table>
+{% endblock %}

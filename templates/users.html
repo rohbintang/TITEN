@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block content %}
+{% if let Some(m) = msg %}<p class="msg">{{ m }}</p>{% endif %}{% if let Some(e) = err %}<p class="err">{{ e }}</p>{% endif %}
+<h2>Tambah pengguna</h2>
+<form class="block" method="post" action="/users">
+<p><label>Username <input name="username" required minlength="3"></label>
+<label>Peran <select name="role"><option>operator</option><option>admin</option></select></label></p>
+<p><label>Password (min. 8 karakter) <input name="password" type="password" required minlength="8"></label> <button>Tambah</button></p></form>
+<table><tr><th>Username</th><th>Peran</th><th>Dibuat</th></tr>
+{% for r in rows %}<tr><td>{{ r.username }}</td><td>{{ r.role }}</td><td>{{ r.created }}</td></tr>{% endfor %}
+</table>
+{% endblock %}
