@@ -6,6 +6,19 @@
 <div class="stat"><span class="stat-label">Alert kritis</span><span class="stat-value {% if critical > 0 %}bad{% else %}ok{% endif %}">{{ critical }}</span><span class="stat-sub">{{ unacked }} belum ditangani</span></div>
 <div class="stat"><span class="stat-label">Alert 24 jam terakhir</span><span class="stat-value">{{ recent }}</span><span class="stat-sub">total {{ total_alerts }} alert tercatat</span></div>
 </div>
+<h2>KPI Operasional</h2>
+<div class="stats">
+<div class="stat"><span class="stat-label">MTTA · waktu tanggap</span><span class="stat-value">{{ kpi_mtta }}</span><span class="stat-sub">rata-rata waktu acknowledge alert</span></div>
+<div class="stat"><span class="stat-label">MTTR · waktu pulih</span><span class="stat-value">{{ kpi_mttr }}</span><span class="stat-sub">rata-rata penyelesaian insiden</span></div>
+<div class="stat"><span class="stat-label">MTBF · antar insiden</span><span class="stat-value">{{ kpi_mtbf }}</span><span class="stat-sub">rata-rata selang antar insiden</span></div>
+<div class="stat"><span class="stat-label">Noise ratio</span><span class="stat-value">{{ kpi_noise }}</span><span class="stat-sub">alert dikonsolidasi per insiden</span></div>
+</div>
+<section class="panel"><h2>Sumber alert teratas</h2>
+{% if kpi_top.is_empty() %}<p class="dim">Belum ada alert tercatat.</p>{% else %}
+<table><tr><th>Alert</th><th>Jumlah</th></tr>
+{% for t in kpi_top %}<tr><td>{{ t.0 }}</td><td>{{ t.1 }}</td></tr>{% endfor %}
+</table>{% endif %}
+</section>
 <section class="panel"><h2>Tindakan yang disarankan</h2><ul>
 {% if unacked > 0 %}<li><a href="/alerts">{{ unacked }} alert belum ditangani</a> — periksa dan acknowledge agar tidak terlewat.</li>{% endif %}
 {% if unanalyzed > 0 %}<li><a href="/incidents">{{ unanalyzed }} insiden belum dianalisis</a> — jalankan analisis RCA dari halaman insiden.</li>{% endif %}

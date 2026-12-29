@@ -328,6 +328,23 @@ pub async fn logout(State(st): State<S>, headers: HeaderMap) -> Response {
 
 // ---------- setup wizard ----------
 
+/// Format durasi detik ke bentuk manusiawi (utk KPI). None -> "—".
+pub fn fmt_dur(secs: Option<i64>) -> String {
+    match secs {
+        None => "—".into(),
+        Some(s) if s < 60 => format!("{s} dtk"),
+        Some(s) if s < 3600 => format!("{} mnt", s / 60),
+        Some(s) => {
+            let (h, m) = (s / 3600, (s % 3600) / 60);
+            if m == 0 {
+                format!("{h} jam")
+            } else {
+                format!("{h} jam {m} mnt")
+            }
+        }
+    }
+}
+
 pub async fn setup_get(
     State(st): State<S>,
     headers: HeaderMap,
@@ -580,6 +597,22 @@ pub async fn dashboard(State(st): State<S>, headers: HeaderMap) -> Response {
         )
     };
 
+    // KPI operasional (rerata) dari seluruh data alert & insiden.
+    let (kpi_mtta, kpi_mttr, kpi_mtbf, kpi_noise, kpi_top) = {
+        let conn = st.db.lock().unwrap();
+        let k = crate::db::kpi(&conn);
+        (
+            fmt_dur(k.mtta_secs),
+            fmt_dur(k.mttr_secs),
+            fmt_dur(k.mtbf_secs),
+            match k.noise_per_incident {
+                Some(v) => format!("{v:.1} alert / insiden"),
+                None => "—".into(),
+            },
+            k.top_offenders,
+        )
+    };
+
     let chart_svg = bar_chart(&buckets);
     let chart_peak = buckets.iter().copied().max().unwrap_or(0);
 
@@ -625,6 +658,11 @@ pub async fn dashboard(State(st): State<S>, headers: HeaderMap) -> Response {
         up,
         down,
         donut: donut_svg,
+        kpi_mtta,
+        kpi_mttr,
+        kpi_mtbf,
+        kpi_noise,
+        kpi_top,
     })
 }
 
@@ -1738,6 +1776,11 @@ struct DashboardTpl {
     up: usize,
     down: usize,
     donut: String,
+    kpi_mtta: String,
+    kpi_mttr: String,
+    kpi_mtbf: String,
+    kpi_noise: String,
+    kpi_top: Vec<(String, i64)>,
 }
 
 #[derive(Template)]

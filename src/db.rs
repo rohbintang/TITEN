@@ -154,6 +154,73 @@ pub fn purge_old(conn: &Connection, retention_days: i64) -> rusqlite::Result<usi
     Ok(n)
 }
 
+/// KPI operasional (rerata) yang dihitung dari data alert & insiden tersimpan.
+#[derive(Default)]
+pub struct Kpi {
+    pub mtta_secs: Option<i64>,
+    pub mttr_secs: Option<i64>,
+    pub mtbf_secs: Option<i64>,
+    pub noise_per_incident: Option<f64>,
+    pub top_offenders: Vec<(String, i64)>,
+}
+
+/// MTTA/MTTR/MTBF + rasio alert per insiden + sumber alert teratas.
+/// Semua dihitung dari kolom yang sudah ada — tanpa agregat tambahan.
+pub fn kpi(conn: &Connection) -> Kpi {
+    let avg = |sql: &str| -> Option<i64> {
+        conn.query_row(sql, [], |r| r.get::<_, Option<i64>>(0))
+            .ok()
+            .flatten()
+    };
+    let mtta_secs = avg(
+        "SELECT CAST(AVG(acknowledged_at - received_at) AS INTEGER) FROM alerts WHERE acknowledged_at IS NOT NULL",
+    );
+    let mttr_secs = avg(
+        "SELECT CAST(AVG(closed_at - started_at) AS INTEGER) FROM incidents WHERE closed_at IS NOT NULL AND started_at IS NOT NULL",
+    );
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0) };
+    let alerts = count("SELECT COUNT(*) FROM alerts");
+    let incidents = count("SELECT COUNT(*) FROM incidents");
+
+    // MTBF = rerata selang antar insiden berurutan.
+    let mut starts = Vec::new();
+    if let Ok(mut s) = conn
+        .prepare("SELECT started_at FROM incidents WHERE started_at IS NOT NULL ORDER BY started_at")
+    {
+        if let Ok(rows) = s.query_map([], |r| r.get::<_, i64>(0)) {
+            starts.extend(rows.flatten());
+        }
+    }
+    let mtbf_secs = if starts.len() >= 2 {
+        Some((starts[starts.len() - 1] - starts[0]) / (starts.len() as i64 - 1))
+    } else {
+        None
+    };
+
+    let noise_per_incident = if incidents > 0 {
+        Some(alerts as f64 / incidents as f64)
+    } else {
+        None
+    };
+
+    let mut top_offenders = Vec::new();
+    if let Ok(mut s) = conn.prepare(
+        "SELECT alertname, COUNT(*) c FROM alerts GROUP BY alertname ORDER BY c DESC LIMIT 5",
+    ) {
+        if let Ok(rows) = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
+            top_offenders.extend(rows.flatten());
+        }
+    }
+
+    Kpi {
+        mtta_secs,
+        mttr_secs,
+        mtbf_secs,
+        noise_per_incident,
+        top_offenders,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,5 +254,32 @@ mod tests {
         assert_eq!(cnt("SELECT COUNT(*) FROM alert_groups WHERE id=2"), 1);
         assert_eq!(cnt("SELECT COUNT(*) FROM alerts"), 1);
         assert_eq!(cnt("SELECT COUNT(*) FROM alerts WHERE fingerprint='f2'"), 1);
+    }
+
+    #[test]
+    fn kpi_menghitung_mttr_mtta_mtbf_dan_noise() {
+        let conn = Connection::open_in_memory().unwrap();
+        init_schema(&conn).unwrap();
+        let t = now();
+        // 2 insiden tertutup: durasi 60 & 120 -> MTTR 90; selang mulai 300 -> MTBF 300.
+        conn.execute(
+            "INSERT INTO incidents(id,title,status,severity,started_at,created_at,closed_at) VALUES(1,'a','closed','critical',?1,?1,?2)",
+            params![t, t + 60],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO incidents(id,title,status,severity,started_at,created_at,closed_at) VALUES(2,'b','closed','critical',?1,?1,?2)",
+            params![t + 300, t + 420],
+        ).unwrap();
+        // 1 alert di-ack 30 dtk setelah diterima -> MTTA 30; noise 1 alert / 2 insiden = 0.5.
+        conn.execute(
+            "INSERT INTO alerts(fingerprint,source,alertname,severity,labels_json,status,received_at,acknowledged_at) VALUES('f','web','HighCPU','critical','{}','firing',?1,?2)",
+            params![t, t + 30],
+        ).unwrap();
+        let k = kpi(&conn);
+        assert_eq!(k.mttr_secs, Some(90));
+        assert_eq!(k.mtta_secs, Some(30));
+        assert_eq!(k.mtbf_secs, Some(300));
+        assert_eq!(k.noise_per_incident, Some(0.5));
+        assert_eq!(k.top_offenders, vec![("HighCPU".to_string(), 1)]);
     }
 }

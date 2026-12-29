@@ -7,6 +7,12 @@ pub fn incident_json(conn: &Connection, id: i64) -> Result<serde_json::Value, St
     let analysis = crate::incidents::latest_analysis(conn, id);
     let (sections, recs) = crate::investigation::guided(conn, id);
     let na = "belum tersedia".to_string();
+    let k = crate::db::kpi(conn);
+    let top: Vec<serde_json::Value> = k
+        .top_offenders
+        .iter()
+        .map(|(n, c)| serde_json::json!({ "alertname": n, "jumlah": c }))
+        .collect();
 
     let timeline: Vec<serde_json::Value> = events
         .iter()
@@ -53,6 +59,13 @@ pub fn incident_json(conn: &Connection, id: i64) -> Result<serde_json::Value, St
         "rekomendasi": recs.iter().map(|r| serde_json::json!({
             "apa": r.apa, "mengapa": r.mengapa, "bukti": r.bukti, "risiko": r.risiko, "verifikasi": r.verifikasi,
         })).collect::<Vec<_>>(),
+        "kpi_operasional": {
+            "mtta": crate::web::fmt_dur(k.mtta_secs),
+            "mttr": crate::web::fmt_dur(k.mttr_secs),
+            "mtbf": crate::web::fmt_dur(k.mtbf_secs),
+            "alert_per_insiden": k.noise_per_incident.map(|v| format!("{v:.1}")).unwrap_or_else(|| "—".into()),
+            "sumber_alert_teratas": top,
+        },
     }))
 }
 
@@ -105,6 +118,33 @@ pub fn incident_html(conn: &Connection, id: i64) -> Result<String, String> {
             list_at(&a["hasil"]["langkah_pemeriksaan"], "Langkah pemeriksaan"),
         )
     };
+    let kp = &v["kpi_operasional"];
+    let top_html: String = kp["sumber_alert_teratas"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|x| {
+                    format!(
+                        "<li>{} — {}</li>",
+                        esc(x["alertname"].as_str().unwrap_or("")),
+                        esc(&x["jumlah"].to_string())
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let kpi_html = format!(
+        "<h2>KPI Operasional (konteks keseluruhan)</h2><table><tr><th>MTTA</th><th>MTTR</th><th>MTBF</th><th>Alert / insiden</th></tr><tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr></table>{}",
+        esc(kp["mtta"].as_str().unwrap_or("—")),
+        esc(kp["mttr"].as_str().unwrap_or("—")),
+        esc(kp["mtbf"].as_str().unwrap_or("—")),
+        esc(kp["alert_per_insiden"].as_str().unwrap_or("—")),
+        if top_html.is_empty() {
+            String::new()
+        } else {
+            format!("<p><b>Sumber alert teratas:</b></p><ul>{top_html}</ul>")
+        },
+    );
     Ok(format!(
         r#"<!doctype html><html lang="id"><head><meta charset="utf-8"><title>Laporan Insiden #{id}</title>
 <style>body{{font-family:system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;color:#222}}
@@ -117,6 +157,7 @@ table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #ccc;padding
 {}
 <h2>Catatan penyelesaian</h2><p>{}</p>
 <h2>Rekomendasi</h2><ul>{}</ul>
+{}
 </body></html>"#,
         esc(v["judul"].as_str().unwrap_or("")),
         esc(v["status"].as_str().unwrap_or("")),
@@ -129,6 +170,7 @@ table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #ccc;padding
         rca,
         esc(v["catatan_penyelesaian"].as_str().unwrap_or("")),
         list("rekomendasi"),
+        kpi_html,
     ))
 }
 

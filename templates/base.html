@@ -5,7 +5,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Source+Code+Pro:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/app.css"></head><body><div class="shell"><aside>
-<div class="brand"><span class="logo"></span>TITEN</div>
+<div class="brand"><span class="logo"></span><span>TITEN<small>Incident Intelligence</small></span></div>
 <nav><a href="/dashboard"{% if active == "dashboard" %} class="active"{% endif %}>Dashboard</a><a href="/alerts"{% if active == "alerts" %} class="active"{% endif %}>Alert</a><a href="/incidents"{% if active == "incidents" %} class="active"{% endif %}>Insiden</a>{% if user.role == "admin" %}<a href="/integrations"{% if active == "integrations" %} class="active"{% endif %}>Integrasi</a><a href="/users"{% if active == "users" %} class="active"{% endif %}>Pengguna</a>{% endif %}</nav>
 <div class="side-foot">{{ user.username }} · <form class="inline" method="post" action="/logout"><button>Keluar</button></form></div>
 </aside><div class="content"><header class="topbar"><h1>{{ title }}</h1></header><main>{% block content %}{% endblock %}</main></div></div></body></html>
